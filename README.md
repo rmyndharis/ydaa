@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/dependencies-0-brightgreen" alt="Zero dependencies">
   <img src="https://img.shields.io/badge/license-MIT-111111" alt="MIT">
   <img src="https://img.shields.io/github/stars/rmyndharis/ydaa?style=social" alt="GitHub Stars">
-  <a href="https://buymeacoffee.com/rmyndharis"><img src="https://img.shields.io/badge/Buy_Me_a_Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee"></a>
+  <a href="https://github.com/sponsors/rmyndharis"><img src="https://img.shields.io/badge/GitHub_Sponsors-support-EA4AAA?logo=githubsponsors&logoColor=white" alt="GitHub Sponsors"></a>
 </p>
 
 > **Read [Before you turn it on](#before-you-turn-it-on) first.** While ydaa is on, Claude runs what it asks to run without waiting for you. Your deny rules still stop it. The prompt no longer does.
@@ -165,9 +165,9 @@ Report a security problem privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## Support
 
-If ydaa saves you a few clicks a day, you can support its development by buying me a coffee.
+If ydaa saves you a few clicks a day, you can support its development through GitHub Sponsors.
 
-<a href="https://buymeacoffee.com/rmyndharis"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="50"/></a>
+<a href="https://github.com/sponsors/rmyndharis"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
 
 ## License
 
