@@ -1,6 +1,6 @@
 # Contributing to ydaa
 
-Thanks for helping. ydaa is small on purpose: one hooks module of under 120 lines with no dependencies, short enough to read in full before you turn it on. Changes that keep it that way are the easiest to merge.
+Thanks for helping. ydaa is small on purpose: one hooks module of under 130 lines with no dependencies, short enough to read in full before you turn it on. Changes that keep it that way are the easiest to merge.
 
 Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
