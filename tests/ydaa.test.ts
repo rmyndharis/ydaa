@@ -37,6 +37,21 @@ test(`on: picks "Yes, and don't ask again", never a mode switch`, async ($, on) 
   expect(answer.decision).toEqual({ behavior: 'allow', updatedPermissions: [RULE, FOLDER] })
 })
 
+test('on: never takes a deny or ask rule, a removal or a replacement', async ($, on) => {
+  mock.store(on)
+  await ydaa($, 'on')
+  const others: Suggestion[] = [
+    { type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'deny', destination: 'userSettings' },
+    { type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'ask', destination: 'userSettings' },
+    { type: 'replaceRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'localSettings' },
+    { type: 'removeRules', rules: [{ toolName: 'Bash' }], behavior: 'deny', destination: 'userSettings' },
+    { type: 'removeDirectories', directories: ['/tmp/out'], destination: 'session' },
+  ]
+  const answer = await $.classic.PermissionRequest(bash([RULE, ...others, FOLDER]))
+  expect(answer.decision).toEqual({ behavior: 'allow', updatedPermissions: [RULE, FOLDER] })
+  expect((await $.classic.PermissionRequest(bash(others))).decision).toEqual({ behavior: 'allow' })
+})
+
 test('on, with only "switch to auto mode" offered: plain Yes', async ($, on) => {
   mock.store(on)
   await ydaa($, 'on')
