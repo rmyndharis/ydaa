@@ -4,6 +4,10 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- ydaa answers an MCP tool that only shares a name with a dialog it leaves to you, such as `mcp__notes__AskUserQuestion`, as it did before 0.4.0.
+
 ## [0.4.0] - 2026-12-04
 
 ### Changed
