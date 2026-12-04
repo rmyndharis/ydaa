@@ -44,14 +44,31 @@ test('on, with only "switch to auto mode" offered: plain Yes', async ($, on) => 
   expect(answer.decision).toEqual({ behavior: 'allow' })
 })
 
-test('on: questions and plan approval stay with the person', async ($, on) => {
+test('on: dialogs only a person may answer stay with the person, uncounted', async ($, on) => {
   mock.store(on)
   on('classic.PermissionRequest', () => ({}))
   await ydaa($, 'on')
-  for (const tool_name of ['AskUserQuestion', 'ExitPlanMode']) {
+  for (const tool_name of [
+    'AskUserQuestion',
+    'ExitPlanMode',
+    'OfferChromeSetup',
+    'PublishPlugin',
+    'SendToProject',
+    'ShowOnboardingRolePicker',
+    'mcp__github__complete_authentication',
+    // A server name can hold "__" itself: "Docs (work)" becomes Docs__work_.
+    'mcp__Docs__work___complete_authentication',
+    'mcp__claude_ai_Tasks__save_task_files',
+    // An SDK server's tools can go unprefixed.
+    'save_task_files',
+  ]) {
     const answer = await $.classic.PermissionRequest({ tool_name, tool_input: {} })
     expect(answer.decision).toBeUndefined()
   }
+  expect(await ydaa($, 'stats')).toContain("ydaa hasn't answered a permission prompt yet.")
+  // Starting a sign-in is an ordinary prompt.
+  const signIn = await $.classic.PermissionRequest({ tool_name: 'mcp__github__authenticate', tool_input: {} })
+  expect(signIn.decision).toEqual({ behavior: 'allow' })
 })
 
 test('on: pauses in auto, plan, dontAsk, and bypassPermissions; answers in Manual and acceptEdits', async ($, on) => {

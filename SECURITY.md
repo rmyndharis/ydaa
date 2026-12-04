@@ -21,7 +21,7 @@ Include:
 
 In scope:
 
-- ydaa answering a prompt the README says is left to you: while it is off, in a mode it stays out of, or for `AskUserQuestion` and `ExitPlanMode`;
+- ydaa answering a prompt the README says is left to you: while it is off, in a mode it stays out of, or for a dialog the README lists as always yours;
 - ydaa taking a mode switch, or saving a grant the dialog did not offer;
 - ydaa staying on, or answering, after `/ydaa off`, `/clear` or `/resume`.
 

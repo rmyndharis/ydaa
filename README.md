@@ -23,7 +23,7 @@
 /ydaa on
 ```
 
-For the rest of the session, each permission prompt is answered "Yes, and don't ask again" when the prompt offers that option, and "Yes" when it does not. Questions Claude asks you and plan approval still wait for you. `/ydaa off` hands the prompts back, and `/ydaa stats` shows what ydaa has saved you so far.
+For the rest of the session, each permission prompt is answered "Yes, and don't ask again" when the prompt offers that option, and "Yes" when it does not. Questions Claude asks you, plan approval and the other dialogs only a person may answer still wait for you. `/ydaa off` hands the prompts back, and `/ydaa stats` shows what ydaa has saved you so far.
 
 ydaa answers in Manual and `acceptEdits` modes, and leaves prompts in `auto` and `plan` modes to you. Claude Code 2.1.283 and later start terminal and VS Code sessions in auto mode, so press `Shift+Tab` once to switch to Manual (the status bar reads `manual mode on`).
 
@@ -97,11 +97,13 @@ ydaa hooks the moment Claude Code is about to show a permission dialog (the `Per
    - When the dialog offers "Yes, and don't ask again" (a rule for this command or tool, or access to a folder), ydaa picks it. The grant is saved exactly where that option would save it, often the project's `.claude/settings.local.json`, so the same call does not prompt again.
    - When it offers no such option, ydaa answers a plain "Yes" for this one call.
    - An offer to change your permission mode, such as "switch to auto mode" or "allow all edits", is never taken.
-3. **Always yours:** `AskUserQuestion` (a question Claude asks you) and `ExitPlanMode` (approving a plan) go to you whether ydaa is on or off.
+3. **Always yours:** dialogs only a person may answer go to you whether ydaa is on or off, and your own hooks run for them: `AskUserQuestion` (a question Claude asks you), `ExitPlanMode` (approving a plan), Claude Code's offers to set up Claude in Chrome, publish a plugin, send work to a project or pick your role, and finishing an MCP server's sign-in or saving a task's files.
 
 Hooks from your organization's managed settings run before ydaa and can still refuse a call. `PermissionRequest` hooks in your own settings, such as one that sends a notification when Claude is waiting, do not run for a prompt ydaa has answered, since nobody is waiting.
 
-The whole plugin is under 120 lines in [`hooks/register.ts`](hooks/register.ts). It is kept short so you can read all of it before you turn it on.
+Claude Code can hold other prompts for a person whatever a hook answers, such as a call to a tool its MCP server marks as needing one, and a plugin is not told which. ydaa cannot tell those apart, so it answers them like any other: the dialog can still wait for you, but your own `PermissionRequest` hooks do not run for it, and `/ydaa stats` counts it.
+
+The whole plugin is under 130 lines in [`hooks/register.ts`](hooks/register.ts). It is kept short so you can read all of it before you turn it on.
 
 ## Before you turn it on
 

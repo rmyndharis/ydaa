@@ -4,6 +4,10 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+
+- ydaa leaves the dialogs only a person may answer to you, such as finishing an MCP server's sign-in, so your own `PermissionRequest` hooks run for them and `/ydaa stats` does not count them.
+
 ## [0.3.0] - 2026-11-11
 
 ### Changed
