@@ -141,7 +141,7 @@ ydaa is one hooks module with no dependencies.
 | Path | Purpose |
 | --- | --- |
 | `.claude-plugin/plugin.json` | Plugin manifest |
-| `.claude-plugin/marketplace.json` | Makes this repository installable as a marketplace |
+| `.claude-plugin/marketplace.json` | Makes this repository installable as a marketplace, from the latest release tag |
 | `hooks/hooks.json` | Names the hooks module |
 | `hooks/register.ts` | The plugin |
 | `tests/ydaa.test.ts` | Tests, run by `claude plugin test` |
