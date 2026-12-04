@@ -1,6 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-// Dialogs only a person may answer; the last two are tools Claude Code adds to MCP servers.
+// Dialogs only a person may answer: Claude Code's own, then two tools it adds to MCP servers,
+// named mcp__<server>__<tool> (the server part can hold "__") or bare on an SDK server.
 const PERSON_ONLY = new Set([
   'AskUserQuestion',
   'ExitPlanMode',
@@ -8,10 +9,9 @@ const PERSON_ONLY = new Set([
   'PublishPlugin',
   'SendToProject',
   'ShowOnboardingRolePicker',
-  'complete_authentication',
-  'save_task_files',
 ])
-const isPersonOnly = (tool: string) => PERSON_ONLY.has(tool.replace(/^mcp__.+__/, ''))
+const MCP_PERSON_ONLY = new Set(['complete_authentication', 'save_task_files'])
+const isPersonOnly = (tool: string) => PERSON_ONLY.has(tool) || MCP_PERSON_ONLY.has(tool.replace(/^mcp__.+__/, ''))
 
 // Modes whose remaining prompts are escalations, plan blocks, or safety checks meant for a person.
 const PAUSED = new Set(['auto', 'plan', 'dontAsk', 'bypassPermissions'])

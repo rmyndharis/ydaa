@@ -81,9 +81,11 @@ test('on: dialogs only a person may answer stay with the person, uncounted', asy
     expect(answer.decision).toBeUndefined()
   }
   expect(await ydaa($, 'stats')).toContain("ydaa hasn't answered a permission prompt yet.")
-  // Starting a sign-in is an ordinary prompt.
-  const signIn = await $.classic.PermissionRequest({ tool_name: 'mcp__github__authenticate', tool_input: {} })
-  expect(signIn.decision).toEqual({ behavior: 'allow' })
+  // Starting a sign-in is an ordinary prompt, and so is an MCP tool that only shares a dialog's name.
+  for (const tool_name of ['mcp__github__authenticate', 'mcp__notes__AskUserQuestion', 'mcp__notes__SendToProject']) {
+    const answer = await $.classic.PermissionRequest({ tool_name, tool_input: {} })
+    expect(answer.decision).toEqual({ behavior: 'allow' })
+  }
 })
 
 test('on: pauses in auto, plan, dontAsk, and bypassPermissions; answers in Manual and acceptEdits', async ($, on) => {
