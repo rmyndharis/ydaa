@@ -76,8 +76,8 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // /clear and /resume end the session but keep this copy loaded, so the next
-  // session would inherit the switch. Compaction does not end a session.
+  // /clear, /resume and /branch end the session but keep this copy loaded, so
+  // the next session would inherit the switch. Compaction does not end a session.
   on('session.end', ($, e, next) => {
     isOn = false
     mode = undefined

@@ -162,7 +162,8 @@ test('/ydaa on and /ydaa off flip the switch', async ($, on) => {
   expect((await $.classic.PermissionRequest(bash([]))).decision).toBeUndefined()
 })
 
-// /clear and /resume start another session in the same process: no reload.
+// /clear, /resume and /branch (which ends the session as a resume) start another
+// session in the same process: no reload.
 for (const reason of ['clear', 'resume'] as const) {
   test(`a session ended by ${reason} takes ydaa and its status line with it`, async ($, on) => {
     let status: string | undefined
