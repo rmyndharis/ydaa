@@ -4,6 +4,8 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
+
 ### Changed
 
 - ydaa leaves the dialogs only a person may answer to you, such as finishing an MCP server's sign-in, so your own `PermissionRequest` hooks run for them and `/ydaa stats` does not count them.
@@ -42,7 +44,8 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 - `/ydaa on` answers permission prompts with "Yes, and don't ask again", or "Yes" when the prompt does not offer it. `/ydaa off` hands them back.
 - `/ydaa stats` shows how many prompts ydaa has answered and the time that saved.
 
-[Unreleased]: https://github.com/rmyndharis/ydaa/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/rmyndharis/ydaa/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/rmyndharis/ydaa/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/rmyndharis/ydaa/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rmyndharis/ydaa/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/rmyndharis/ydaa/releases/tag/v0.1.0
