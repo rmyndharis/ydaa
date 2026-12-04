@@ -31,5 +31,9 @@ jobs:
         run: grep -q "tested with Claude Code $CLAUDE_CODE_VERSION\." README.md
       - name: Check the changelog covers the current version
         run: grep -q "^## \[$(jq -r .version .claude-plugin/plugin.json)\]" CHANGELOG.md
+      - name: Check installs get the newest release
+        run: |
+          newest=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' | sort -V | tail -n 1)
+          test "$(jq -r '.plugins[0].source.ref' .claude-plugin/marketplace.json)" = "$newest"
       - run: claude plugin validate .
       - run: claude plugin test .

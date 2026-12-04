@@ -2,5 +2,7 @@
   "name": "ydaa",
   "owner": { "name": "Yudhi Armyndharis" },
   "description": "Yes, and don't ask again: a Claude Code plugin that answers permission prompts for you",
-  "plugins": [{ "name": "ydaa", "source": "./" }]
+  "plugins": [
+    { "name": "ydaa", "source": { "source": "url", "url": "https://github.com/rmyndharis/ydaa.git", "ref": "v0.3.0" } }
+  ]
 }
