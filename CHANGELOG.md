@@ -4,6 +4,8 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-04
+
 ### Fixed
 
 - ydaa answers an MCP tool that only shares a name with a dialog it leaves to you, such as `mcp__notes__AskUserQuestion`, as it did before 0.4.0.
@@ -48,7 +50,8 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 - `/ydaa on` answers permission prompts with "Yes, and don't ask again", or "Yes" when the prompt does not offer it. `/ydaa off` hands them back.
 - `/ydaa stats` shows how many prompts ydaa has answered and the time that saved.
 
-[Unreleased]: https://github.com/rmyndharis/ydaa/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/rmyndharis/ydaa/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/rmyndharis/ydaa/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/rmyndharis/ydaa/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/rmyndharis/ydaa/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rmyndharis/ydaa/compare/v0.1.0...v0.2.0
