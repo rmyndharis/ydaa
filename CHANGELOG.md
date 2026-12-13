@@ -4,6 +4,21 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+
+- ydaa pauses when a permission prompt's mode is unrecognized or missing, so new or unreported modes fail closed.
+- ydaa leaves `McpTaskShowQuestion` (background MCP task questions) to you.
+- `/ydaa on` only accepts commands from your prompt, Remote Control or an SDK host, refusing calls from other plugins, channels, peer sessions or scheduled triggers.
+
+### Fixed
+
+- `/ydaa off` followed quickly by `/ydaa on` (or a session ending and restarting) no longer approves prompts that were already waiting.
+- Switching to a paused mode while a permission prompt is waiting hands it back instead of approving it.
+- `/ydaa stats` reports a read error cleanly when the store is unavailable.
+- `/ydaa stats` formats exact hours without `0 min`.
+- `/ydaa stats` treats corrupted stored counts as 0.
+- Subagent `UserPromptSubmit` events no longer overwrite the main session's mode or status line.
+
 ## [0.4.1] - 2026-12-04
 
 ### Fixed

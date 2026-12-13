@@ -92,18 +92,18 @@ The count is kept across sessions. Time is estimated at 2 seconds a prompt, abou
 
 ydaa hooks the moment Claude Code is about to show a permission dialog (the `PermissionRequest` event). Your allow and deny rules have already been applied by then, so ydaa only ever sees calls that were going to ask you.
 
-1. **Off, or in auto or plan mode:** the dialog shows as usual. ydaa also stays out of `dontAsk` and `bypassPermissions` modes.
+1. **Off, or in auto or plan mode:** the dialog shows as usual. ydaa only answers in Manual and `acceptEdits` modes, and stays out of `dontAsk`, `bypassPermissions` and any other mode.
 2. **On:** ydaa answers in place of the dialog, and counts the answer for `/ydaa stats`.
    - When the dialog offers "Yes, and don't ask again" (a rule for this command or tool, or access to a folder), ydaa picks it. The grant is saved exactly where that option would save it, often the project's `.claude/settings.local.json`, so the same call does not prompt again.
    - When it offers no such option, ydaa answers a plain "Yes" for this one call.
    - An offer to change your permission mode, such as "switch to auto mode" or "allow all edits", is never taken.
-3. **Always yours:** dialogs only a person may answer go to you whether ydaa is on or off, and your own hooks run for them: `AskUserQuestion` (a question Claude asks you), `ExitPlanMode` (approving a plan), Claude Code's offers to set up Claude in Chrome, publish a plugin, send work to a project or pick your role, and finishing an MCP server's sign-in or saving a task's files.
+3. **Always yours:** dialogs only a person may answer go to you whether ydaa is on or off, and your own hooks run for them: `AskUserQuestion` (a question Claude asks you), `ExitPlanMode` (approving a plan), `McpTaskShowQuestion` (a question from a background MCP task), Claude Code's offers to set up Claude in Chrome, publish a plugin, send work to a project or pick your role, and finishing an MCP server's sign-in or saving a task's files.
 
 Hooks from your organization's managed settings run before ydaa and can still refuse a call. `PermissionRequest` hooks in your own settings, such as one that sends a notification when Claude is waiting, do not run for a prompt ydaa has answered, since nobody is waiting.
 
 Claude Code can hold other prompts for a person whatever a hook answers, such as a call to a tool its MCP server marks as needing one, and a plugin is not told which. ydaa cannot tell those apart, so it answers them like any other: the dialog can still wait for you, but your own `PermissionRequest` hooks do not run for it, and `/ydaa stats` counts it.
 
-The whole plugin is under 130 lines in [`hooks/register.ts`](hooks/register.ts). It is kept short so you can read all of it before you turn it on.
+The whole plugin is under 150 lines in [`hooks/register.ts`](hooks/register.ts). It is kept short so you can read all of it before you turn it on.
 
 ## Before you turn it on
 
@@ -120,7 +120,7 @@ The whole plugin is under 130 lines in [`hooks/register.ts`](hooks/register.ts).
 
   Deny rules match a call as it is written, so `Bash(git push:*)` does not catch every way to push. Treat them as a seatbelt, not a sandbox.
 - **It stays out of auto and plan modes.** Auto mode replaces most prompts with a classifier, and the prompts it still shows are meant for you, such as the one after the classifier blocks 3 times in a row or 20 times in a session; plan mode prompts when a call tries to write or run before a plan is approved. ydaa leaves both alone (along with residual safety prompts in `bypassPermissions` mode). To have ydaa answer prompts, switch to Manual with `Shift+Tab`, or set `"defaultMode": "default"` under `permissions` in `~/.claude/settings.json` to start every session there.
-- **The switch covers one session.** `/ydaa on` holds until you run `/ydaa off` or the session ends, as it does when you start over with `/clear`, switch with `/resume`, branch the conversation with `/branch`, or close it. Whatever comes next (a new conversation in the same terminal, another terminal, or a reload of the plugin after an update) starts with ydaa off, and ydaa answers nothing there until you type `/ydaa on` in it. Compacting a long conversation does not end the session, so ydaa stays on through it.
+- **The switch covers one session.** `/ydaa on` holds until you run `/ydaa off` or the session ends, as it does when you start over with `/clear`, switch with `/resume`, branch the conversation with `/branch`, or close it. Only you (or the host driving an SDK session) can turn ydaa on; calls from another plugin, a channel, a peer session or a scheduled trigger are refused. Whatever comes next (a new conversation in the same terminal, another terminal, or a reload of the plugin after an update) starts with ydaa off, and ydaa answers nothing there until you type `/ydaa on` in it. Compacting a long conversation does not end the session, so ydaa stays on through it.
 - **Rules ydaa saved are shared, and they stay.** They are ordinary permission rules, in the same settings files as the ones you save by hand, so they hold after `/ydaa off` and in every other session that reads those settings: a rule saved for `npm test` in one terminal means no prompt for `npm test` in another terminal on the same project. Review and remove them with `/permissions`, or edit the settings file.
 - **Ask rules and confirmation prompts from hooks are answered too.** A call that matches an `ask` rule in your settings, or that a plugin or settings hook asks you to confirm (for example a `PreToolUse` hook that returns `ask`), raises the same dialog, and ydaa answers it like any other. If a rule or hook exists to make you look at something, make it deny instead, or keep ydaa off.
 

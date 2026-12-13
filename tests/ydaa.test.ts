@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { ClassicFields, Engine } from 'claude-code/testing'
+import type { PromptOrigin } from 'claude-code'
 
 type Ask = ClassicFields<'PermissionRequest'>
 type Suggestion = NonNullable<Ask['permission_suggestions']>[number]
@@ -23,10 +24,12 @@ const BENEATH = { behavior: 'deny', message: 'answered beneath ydaa' } as const
 const bash = (permission_suggestions: Suggestion[]): Ask => ({
   tool_name: 'Bash',
   tool_input: { command: 'npm test' },
+  permission_mode: 'default',
   permission_suggestions,
 })
 
-const ydaa = async ($: Engine, args: string) => (await $.command.run({ command: 'ydaa', args, ...TYPED })).text
+const ydaa = async ($: Engine, args: string, origin: PromptOrigin = TYPED.origin) =>
+  (await $.command.run({ command: 'ydaa', args, ...TYPED, origin })).text
 
 test('off until /ydaa on in this session, whatever an earlier version stored', async ($, on) => {
   mock.store(on, { on: true })
@@ -70,6 +73,7 @@ test('on: dialogs only a person may answer stay with the person, uncounted', asy
   for (const tool_name of [
     'AskUserQuestion',
     'ExitPlanMode',
+    'McpTaskShowQuestion',
     'OfferChromeSetup',
     'PublishPlugin',
     'SendToProject',
@@ -81,13 +85,18 @@ test('on: dialogs only a person may answer stay with the person, uncounted', asy
     // An SDK server's tools can go unprefixed.
     'save_task_files',
   ]) {
-    const answer = await $.classic.PermissionRequest({ tool_name, tool_input: {} })
+    const answer = await $.classic.PermissionRequest({ tool_name, tool_input: {}, permission_mode: 'default' })
     expect(answer.decision).toEqual(BENEATH)
   }
   expect(await ydaa($, 'stats')).toContain("ydaa hasn't answered a permission prompt yet.")
   // Starting a sign-in is an ordinary prompt, and so is an MCP tool that only shares a dialog's name.
-  for (const tool_name of ['mcp__github__authenticate', 'mcp__notes__AskUserQuestion', 'mcp__notes__SendToProject']) {
-    const answer = await $.classic.PermissionRequest({ tool_name, tool_input: {} })
+  for (const tool_name of [
+    'mcp__github__authenticate',
+    'mcp__notes__AskUserQuestion',
+    'mcp__notes__McpTaskShowQuestion',
+    'mcp__notes__SendToProject',
+  ]) {
+    const answer = await $.classic.PermissionRequest({ tool_name, tool_input: {}, permission_mode: 'default' })
     expect(answer.decision).toEqual({ behavior: 'allow' })
   }
 })
@@ -103,6 +112,62 @@ test('on: pauses in auto, plan, dontAsk, and bypassPermissions; answers in Manua
     const res = await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode })
     expect(res.decision).toEqual({ behavior: 'allow', updatedPermissions: [RULE] })
   }
+})
+
+test('on: pauses in any unrecognized permission mode, on main thread and subagents', async ($, on) => {
+  let status: string | undefined
+  mock.store(on)
+  on('ui.status', (_, e) => {
+    status = e.text
+    return { value: undefined }
+  })
+  on('classic.UserPromptSubmit', () => ({}))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  await ydaa($, 'on')
+  await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'default' })
+  expect(status).toBe('auto-answering permission prompts')
+  const sub = await $.classic.PermissionRequest({ ...bash([RULE]), agent_id: 'sub-1', permission_mode: 'strict' })
+  expect(sub.decision).toEqual(BENEATH)
+  expect(status).toBe('auto-answering permission prompts')
+  await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'strict' })
+  expect(status).toBe('paused in strict mode')
+  expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode: 'strict' })).decision).toEqual(BENEATH)
+  // An empty permission_mode falls back to the last reported session mode rather than replacing it.
+  expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode: '' })).decision).toEqual(BENEATH)
+  expect(status).toBe('paused in strict mode')
+})
+
+test('on: pauses when permission_mode is missing and unknown on main thread or subagent', async ($, on) => {
+  mock.store(on)
+  on('classic.UserPromptSubmit', () => ({}))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  await ydaa($, 'on')
+  for (const permission_mode of [undefined, '']) {
+    expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode })).decision).toEqual(BENEATH)
+  }
+  // Once main thread reports Manual mode, a subagent omitting permission_mode still pauses.
+  await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'default' })
+  for (const permission_mode of [undefined, '']) {
+    const res = await $.classic.PermissionRequest({ ...bash([RULE]), agent_id: 'sub-1', permission_mode })
+    expect(res.decision).toEqual(BENEATH)
+  }
+  expect(await ydaa($, 'stats')).toContain("ydaa hasn't answered a permission prompt yet.")
+})
+
+test('mode updates while off remember the mode without touching the status line', async ($, on) => {
+  const statuses: Array<string | undefined> = []
+  mock.store(on)
+  on('ui.status', (_, e) => {
+    statuses.push(e.text)
+    return { value: undefined }
+  })
+  on('classic.UserPromptSubmit', () => ({}))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'default' })
+  await $.classic.PermissionRequest({ ...bash([]), permission_mode: 'auto' })
+  expect(statuses).toEqual([])
+  await ydaa($, 'on')
+  expect(statuses).toEqual(['paused in auto mode (Shift+Tab for Manual)'])
 })
 
 test('subagent prompts keep the parent status line and follow live permission_mode', async ($, on) => {
@@ -131,6 +196,27 @@ test('subagent prompts keep the parent status line and follow live permission_mo
   expect(postExitSub.decision).toEqual({ behavior: 'allow', updatedPermissions: [RULE] })
 })
 
+test('subagent UserPromptSubmit keeps the parent status line and session mode', async ($, on) => {
+  let status: string | undefined
+  mock.store(on)
+  on('ui.status', (_, e) => {
+    status = e.text
+    return { value: undefined }
+  })
+  on('classic.UserPromptSubmit', () => ({}))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  await ydaa($, 'on')
+  await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'default' })
+  expect(status).toBe('auto-answering permission prompts')
+  await $.classic.UserPromptSubmit({ prompt: 'subtask', agent_id: 'sub-1', permission_mode: 'auto' })
+  expect(status).toBe('auto-answering permission prompts')
+  // Main session mode stayed default, so a prompt omitting permission_mode still answers.
+  expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode: undefined })).decision).toEqual({
+    behavior: 'allow',
+    updatedPermissions: [RULE],
+  })
+})
+
 test('the status line follows the mode the session reports', async ($, on) => {
   let status: string | undefined
   mock.store(on)
@@ -146,7 +232,7 @@ test('the status line follows the mode the session reports', async ($, on) => {
   await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'auto' })
   expect(status).toBe('paused in auto mode (Shift+Tab for Manual)')
   // An event without permission_mode falls back to the last reported session mode.
-  expect((await $.classic.PermissionRequest(bash([RULE]))).decision).toEqual(BENEATH)
+  expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode: undefined })).decision).toEqual(BENEATH)
   await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'plan' })
   expect(status).toBe('paused in plan mode')
   await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'acceptEdits' })
@@ -187,7 +273,8 @@ for (const reason of ['clear', 'resume'] as const) {
     await $.session.end({ reason, sessionId: 'a', resume: { id: 'a' } })
     expect(status).toBeUndefined()
     expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
-    // The next session's mode is unknown until its first prompt.
+    // A fresh session's mode is unknown until its first prompt.
+    await $.session.end({ reason, sessionId: 'b', resume: { id: 'b' } })
     await ydaa($, 'on')
     expect(status).toBe('on, except in auto or plan mode')
   })
@@ -217,11 +304,98 @@ test('session.start, UserPromptSubmit and session.end reach the hooks beneath yd
   expect(reached).toEqual(['session.start', 'UserPromptSubmit', 'session.end'])
 })
 
+test('session.start clears status when off and preserves it if fired while on', async ($, on) => {
+  const statuses: Array<string | undefined> = []
+  mock.store(on)
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('classic.UserPromptSubmit', () => ({}))
+  on('ui.status', (_, e) => {
+    statuses.push(e.text)
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect(statuses).toEqual([undefined])
+  await ydaa($, 'on')
+  await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'default' })
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect(statuses.at(-1)).toBe('auto-answering permission prompts')
+})
+
+test('bare /ydaa reports current state without flipping the switch', async ($, on) => {
+  mock.store(on)
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  expect(await ydaa($, '')).toContain('ydaa is off:')
+  expect(await ydaa($, '   ')).toContain('ydaa is off:')
+  const omittedArgs = await $.command.run({
+    command: 'ydaa',
+    ...TYPED,
+  } as Parameters<Engine['command']['run']>[0])
+  expect(omittedArgs.text).toContain('ydaa is off:')
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+  expect(await ydaa($, ' ON ')).toContain('ydaa is on for this session')
+  expect(await ydaa($, '')).toContain('ydaa is on for this session')
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+  expect(await ydaa($, 'STATS')).toContain('ydaa has answered 1 permission prompt for you.')
+  expect(await ydaa($, 'OFF')).toContain('ydaa is off:')
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+})
+
 test('a mistyped /ydaa shows usage and leaves the switch off', async ($, on) => {
   mock.store(on)
   on('classic.PermissionRequest', () => ({ decision: BENEATH }))
   for (const args of ['of', 'onn', 'yes']) expect(await ydaa($, args)).toBe('Usage: /ydaa on|off|stats')
   expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+})
+
+test('/ydaa on requires a user or SDK origin; non-user origins cannot enable it', async ($, on) => {
+  const statuses: Array<string | undefined> = []
+  mock.store(on)
+  on('ui.status', (_, e) => {
+    statuses.push(e.text)
+    return { value: undefined }
+  })
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  const blocked: PromptOrigin[] = [
+    { kind: 'plugin', name: 'other' },
+    { kind: 'plugin', name: 'other', asUser: true },
+    { kind: 'scheduled-trigger' },
+    { kind: 'task-notification' },
+    { kind: 'channel', server: 'slack' },
+    { kind: 'slack-ping' },
+    { kind: 'projects-relay' },
+    { kind: 'peer' },
+    { kind: 'peer-send-message' },
+    { kind: 'coordinator' },
+    { kind: 'observer' },
+    { kind: 'observer-activity' },
+    { kind: 'auto-continuation' },
+    { kind: 'unclassified' },
+  ]
+  for (const origin of blocked) {
+    expect(await ydaa($, 'on', origin)).toBe('Only you can turn ydaa on. Type /ydaa on yourself.')
+    expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+  }
+  const missingOrigin = await $.command.run({
+    command: 'ydaa',
+    args: 'on',
+    presentation: TYPED.presentation,
+  } as Parameters<Engine['command']['run']>[0])
+  expect(missingOrigin.text).toBe('Only you can turn ydaa on. Type /ydaa on yourself.')
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+  expect(statuses).toEqual([])
+  for (const origin of [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'sdk' }] as const) {
+    expect(await ydaa($, 'on', origin)).toContain('ydaa is on for this session')
+    expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+    // Refusing a non-user /ydaa on while already on leaves ydaa on.
+    expect(await ydaa($, 'on', { kind: 'plugin', name: 'other' })).toBe(
+      'Only you can turn ydaa on. Type /ydaa on yourself.',
+    )
+    expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+    // /ydaa off is fail-safe and still works from any origin.
+    expect(await ydaa($, 'off', { kind: 'plugin', name: 'other' })).toContain('ydaa is off:')
+    expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+  }
 })
 
 test('/ydaa stats counts only the prompts ydaa answered', async ($, on) => {
@@ -230,7 +404,7 @@ test('/ydaa stats counts only the prompts ydaa answered', async ($, on) => {
   expect(await ydaa($, 'stats')).toContain("ydaa hasn't answered a permission prompt yet.")
   await ydaa($, 'on')
   await $.classic.PermissionRequest(bash([RULE]))
-  await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: {} })
+  await $.classic.PermissionRequest({ tool_name: 'AskUserQuestion', tool_input: {}, permission_mode: 'default' })
   await ydaa($, 'off')
   await $.classic.PermissionRequest(bash([]))
   expect(await ydaa($, 'stats')).toContain('ydaa has answered 1 permission prompt for you.')
@@ -248,36 +422,119 @@ test('/ydaa stats does not lose counts when parallel calls prompt at once', asyn
   expect(await ydaa($, 'stats')).toContain('ydaa has answered 4 permission prompts for you.')
 })
 
-test('/ydaa off stops in-flight and queued prompts before they answer', async ($, on) => {
-  let answered = 0
-  let markFirstRead!: () => void
-  let releaseFirstRead!: () => void
-  const firstReadEntered = new Promise<void>(r => (markFirstRead = r))
-  const firstReadGate = new Promise<void>(r => (releaseFirstRead = r))
-  let reads = 0
+function gateFirstRead(on: Parameters<typeof mock.store>[0]) {
+  let mark!: () => void
+  let release!: () => void
+  const entered = new Promise<void>(r => (mark = r))
+  const gate = new Promise<void>(r => (release = r))
+  const state = { answered: 0, reads: 0, entered, release }
   on('ui.status', () => ({ value: undefined }))
   on('store.get', async () => {
-    if (++reads === 1) {
-      markFirstRead()
-      await firstReadGate
+    if (++state.reads === 1) {
+      mark()
+      await gate
     }
-    return { value: answered }
+    return { value: state.answered }
   })
   on('store.set', (_, e) => {
-    answered = Number(e.value)
+    state.answered = Number(e.value)
     return { value: undefined }
   })
+  return state
+}
+
+test('/ydaa off stops in-flight and queued prompts before they answer', async ($, on) => {
+  const store = gateFirstRead(on)
   on('classic.PermissionRequest', () => ({ decision: BENEATH }))
   await ydaa($, 'on')
   const first = $.classic.PermissionRequest(bash([]))
   const second = $.classic.PermissionRequest(bash([]))
-  await firstReadEntered
+  await store.entered
   await ydaa($, 'off')
-  releaseFirstRead()
+  store.release()
   expect((await first).decision).toEqual(BENEATH)
   expect((await second).decision).toEqual(BENEATH)
-  expect(answered).toBe(0)
-  expect(reads).toBe(1)
+  expect(store.answered).toBe(0)
+  expect(store.reads).toBe(1)
+})
+
+test('/ydaa off then /ydaa on still hands back prompts that were already waiting', async ($, on) => {
+  const store = gateFirstRead(on)
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  await ydaa($, 'on')
+  const first = $.classic.PermissionRequest(bash([]))
+  const second = $.classic.PermissionRequest(bash([]))
+  await store.entered
+  await ydaa($, 'off')
+  await ydaa($, 'on')
+  const third = $.classic.PermissionRequest(bash([]))
+  store.release()
+  expect((await first).decision).toEqual(BENEATH)
+  expect((await second).decision).toEqual(BENEATH)
+  expect((await third).decision).toEqual({ behavior: 'allow' })
+  expect(store.answered).toBe(1)
+  expect(store.reads).toBe(2)
+})
+
+test('session.end then /ydaa on still hands back prompts from the ended session', async ($, on) => {
+  const store = gateFirstRead(on)
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  await ydaa($, 'on')
+  const beforeEnd = $.classic.PermissionRequest(bash([]))
+  await store.entered
+  await $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  await ydaa($, 'on')
+  const afterRestart = $.classic.PermissionRequest(bash([]))
+  store.release()
+  expect((await beforeEnd).decision).toEqual(BENEATH)
+  expect((await afterRestart).decision).toEqual({ behavior: 'allow' })
+  expect(store.answered).toBe(1)
+})
+
+test('redundant /ydaa on while already on does not cancel an in-flight prompt', async ($, on) => {
+  const store = gateFirstRead(on)
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  await ydaa($, 'on')
+  const inFlight = $.classic.PermissionRequest(bash([]))
+  await store.entered
+  await ydaa($, 'on')
+  store.release()
+  expect((await inFlight).decision).toEqual({ behavior: 'allow' })
+  expect(store.answered).toBe(1)
+})
+
+for (const [label, permission_mode] of [
+  ['with default permission_mode', 'default'],
+  ['without permission_mode', undefined],
+] as const) {
+  test(`a waiting prompt ${label} hands back if the session reports a paused mode while waiting`, async ($, on) => {
+    const store = gateFirstRead(on)
+    on('classic.UserPromptSubmit', () => ({}))
+    on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+    await ydaa($, 'on')
+    await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'default' })
+    const waiting = $.classic.PermissionRequest({ ...bash([]), permission_mode })
+    await store.entered
+    await $.classic.UserPromptSubmit({ prompt: 'plan now', permission_mode: 'plan' })
+    store.release()
+    expect((await waiting).decision).toEqual(BENEATH)
+    expect(store.answered).toBe(0)
+  })
+}
+
+test('a subagent reporting a paused mode does not cancel a waiting main-thread prompt', async ($, on) => {
+  const store = gateFirstRead(on)
+  on('classic.UserPromptSubmit', () => ({}))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  await ydaa($, 'on')
+  const waiting = $.classic.PermissionRequest(bash([]))
+  await store.entered
+  const sub = await $.classic.PermissionRequest({ ...bash([RULE]), agent_id: 'sub-1', permission_mode: 'auto' })
+  expect(sub.decision).toEqual(BENEATH)
+  store.release()
+  expect((await waiting).decision).toEqual({ behavior: 'allow' })
+  expect(store.answered).toBe(1)
 })
 
 test('/ydaa stats, word for word as the README shows it', async ($, on) => {
@@ -288,7 +545,15 @@ test('/ydaa stats, word for word as the README shows it', async ($, on) => {
   )
 })
 
-for (const [answered, time] of [[1, '2 s'], [30, '1 min'], [2000, '1 h 7 min']] as const) {
+for (const [answered, time] of [
+  [1, '2 s'],
+  [30, '1 min'],
+  [1784, '59 min'],
+  [1785, '1 h'],
+  [1800, '1 h'],
+  [2000, '1 h 7 min'],
+  [3600, '2 h'],
+] as const) {
   test(`/ydaa stats puts ${answered} answered at about ${time}`, async ($, on) => {
     mock.store(on, { answered })
     expect(await ydaa($, 'stats')).toContain(`about ${time} of`)
@@ -300,3 +565,31 @@ test('the prompt is answered even when the count cannot be saved', async $ => {
   await ydaa($, 'on')
   expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
 })
+
+test('/ydaa stats reports an error cleanly when the store cannot be read', async $ => {
+  // No store beneath the plugin: store.get fails.
+  expect(await ydaa($, 'stats')).toBe("ydaa couldn't read its count right now.")
+})
+
+for (const [label, bad] of [
+  ['-5', -5],
+  ['-1', -1],
+  ['1.5', 1.5],
+  ['NaN', Number.NaN],
+  ['Infinity', Number.POSITIVE_INFINITY],
+  ['-Infinity', Number.NEGATIVE_INFINITY],
+  ['null', null],
+  ['true', true],
+  ['[1]', [1]],
+  ['{}', {}],
+  ['1e308', 1e308],
+  ['"abc"', 'abc'],
+] as const) {
+  test(`invalid stored count (${label}) is treated as 0`, async ($, on) => {
+    mock.store(on, { answered: bad })
+    expect(await ydaa($, 'stats')).toContain("ydaa hasn't answered a permission prompt yet.")
+    await ydaa($, 'on')
+    expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+    expect(await ydaa($, 'stats')).toContain('ydaa has answered 1 permission prompt for you.')
+  })
+}
