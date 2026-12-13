@@ -155,7 +155,7 @@ claude --plugin-dir .
 Check the manifest and hooks, then run the tests:
 
 ```sh
-claude plugin validate .
+claude plugin validate --strict .
 claude plugin test .
 ```
 
