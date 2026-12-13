@@ -12,7 +12,7 @@
 
 <!-- How you checked it: tests added, manual steps, the Claude Code version you ran. -->
 
-- [ ] `claude plugin validate .` and `claude plugin test .` pass
+- [ ] `claude plugin validate --strict .` and `claude plugin test .` pass
 - [ ] A test covers every change in what ydaa answers or shows
 - [ ] `CHANGELOG.md` has an entry under `Unreleased` for a change users will notice
 - [ ] If ydaa now answers more than before, this description says why that is safe
