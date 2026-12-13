@@ -23,7 +23,8 @@ In scope:
 
 - ydaa answering a prompt the README says is left to you: while it is off, in a mode it stays out of, or for a dialog the README lists as always yours;
 - ydaa taking a mode switch, or saving a grant the dialog did not offer;
-- ydaa staying on, or answering, after `/ydaa off` or once the session ends, as with `/clear`, `/resume` or `/branch`.
+- ydaa staying on, or answering, after `/ydaa off` or once the session ends, as with `/clear`, `/resume` or `/branch`;
+- `/ydaa on` enabling ydaa from a non-user origin that the README says is refused, such as another plugin, a channel, a peer session or a scheduled trigger.
 
 Out of scope:
 

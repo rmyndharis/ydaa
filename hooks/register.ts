@@ -5,6 +5,7 @@ import type { EngineInterface, Register } from 'claude-code'
 const PERSON_ONLY = new Set([
   'AskUserQuestion',
   'ExitPlanMode',
+  'McpTaskShowQuestion',
   'OfferChromeSetup',
   'PublishPlugin',
   'SendToProject',
@@ -13,21 +14,33 @@ const PERSON_ONLY = new Set([
 const MCP_PERSON_ONLY = new Set(['complete_authentication', 'save_task_files'])
 const isPersonOnly = (tool: string) => PERSON_ONLY.has(tool) || MCP_PERSON_ONLY.has(tool.replace(/^mcp__.+__/, ''))
 
-// Modes whose remaining prompts are escalations, plan blocks, or safety checks meant for a person.
-const PAUSED = new Set(['auto', 'plan', 'dontAsk', 'bypassPermissions'])
+// Modes ydaa answers in: Manual, acceptEdits, and forked subagents under them.
+// Any other or missing mode is paused so new or unreported modes fail closed.
+const ANSWERING = new Set(['default', 'acceptEdits', 'bubble'])
+const isPaused = (mode: string | undefined) => !ANSWERING.has(mode ?? '')
+
+// Only the person at the prompt (or the host driving an SDK session) may enable ydaa.
+const CAN_ENABLE = new Set(['composer', 'bridge', 'sdk'])
 
 // Roughly what a person spends reading one prompt and picking an answer.
 const SECONDS_PER_PROMPT = 2
+const countOf = (raw: unknown) => (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? raw : 0)
 
-// 58 reads "58 s", 2568 reads "43 min", 4000 reads "1 h 7 min".
+// 58 reads "58 s", 2568 reads "43 min", 3600 reads "1 h", 4000 reads "1 h 7 min".
 function duration(seconds: number): string {
   if (seconds < 60) return `${seconds} s`
   const minutes = Math.round(seconds / 60)
-  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+  if (minutes < 60) return `${minutes} min`
+  return minutes % 60 === 0 ? `${minutes / 60} h` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
 }
 
 async function stats($: EngineInterface): Promise<string> {
-  const answered = Number(await $.store.get('answered')) || 0
+  let answered: number
+  try {
+    answered = countOf(await $.store.get('answered'))
+  } catch {
+    return "ydaa couldn't read its count right now."
+  }
   if (answered === 0) {
     return "ydaa hasn't answered a permission prompt yet. Each one it answers after /ydaa on is counted here."
   }
@@ -44,14 +57,14 @@ function showStatus($: EngineInterface, isOn: boolean, mode: string | undefined)
   if (!isOn) return $.ui.status(undefined)
   if (mode === undefined) return $.ui.status('on, except in auto or plan mode')
   if (mode === 'auto') return $.ui.status('paused in auto mode (Shift+Tab for Manual)')
-  $.ui.status(PAUSED.has(mode) ? `paused in ${mode} mode` : 'auto-answering permission prompts')
+  $.ui.status(isPaused(mode) ? `paused in ${mode} mode` : 'auto-answering permission prompts')
 }
 
 // Switching modes raises no event of its own, so the status line follows the
 // mode each event reports. Returns the mode to keep.
 function follow($: EngineInterface, isOn: boolean, mode: string | undefined, reported: string | undefined) {
-  if (reported === undefined || reported === mode) return mode
-  showStatus($, isOn, reported)
+  if (!reported || reported === mode) return mode
+  if (isOn) showStatus($, true, reported)
   return reported
 }
 
@@ -59,6 +72,7 @@ export const register: Register = on => {
   // Per session: a new session, another terminal, or this one after a reload
   // keeps asking until /ydaa on is typed there.
   let isOn = false
+  let epoch = 0
   // As the last prompt or permission request reported it. A plugin is not
   // told the mode a session starts in, so it is unknown until then.
   let mode: string | undefined
@@ -72,7 +86,7 @@ export const register: Register = on => {
       immediate: true,
     })
     // A reload starts off, and the host may still show the line the old copy pinned.
-    $.ui.status(undefined)
+    showStatus($, isOn, mode)
     return next(e)
   })
 
@@ -80,20 +94,24 @@ export const register: Register = on => {
   // the next session would inherit the switch. Compaction does not end a session.
   on('session.end', ($, e, next) => {
     isOn = false
+    epoch++
     mode = undefined
     $.ui.status(undefined)
     return next(e)
   })
 
   on('classic.UserPromptSubmit', ($, e, next) => {
-    mode = follow($, isOn, mode, e.permission_mode)
+    if (!e.agent_id) mode = follow($, isOn, mode, e.permission_mode)
     return next(e)
   })
 
   on('command.run', { command: 'ydaa' }, async ($, e) => {
-    const arg = e.args.trim().toLowerCase()
+    const arg = (e.args ?? '').trim().toLowerCase()
     if (arg === 'stats') return { text: await stats($) }
+    if (arg === 'on' && !CAN_ENABLE.has(e.origin?.kind ?? ''))
+      return { text: 'Only you can turn ydaa on. Type /ydaa on yourself.' }
     if (arg === 'on' || arg === 'off') {
+      if (arg === 'off') epoch++
       isOn = arg === 'on'
       showStatus($, isOn, mode)
     } else if (arg !== '') return { text: 'Usage: /ydaa on|off|stats' }
@@ -108,7 +126,9 @@ export const register: Register = on => {
   // pending prompt are not run for it. Managed hooks still run above this one.
   on('classic.PermissionRequest', async ($, e, next) => {
     if (!e.agent_id) mode = follow($, isOn, mode, e.permission_mode)
-    if (!isOn || PAUSED.has(e.permission_mode ?? mode ?? '') || isPersonOnly(e.tool_name)) return next(e)
+    const turn = epoch
+    const active = () => isOn && epoch === turn && !isPaused(e.agent_id ? e.permission_mode : mode)
+    if (!active() || isPersonOnly(e.tool_name)) return next(e)
     // "Yes, and don't ask again for ..." is the prompt's own rule and folder
     // grants; a mode switch ("switch to auto mode", "allow all edits") is not.
     const grants = (e.permission_suggestions ?? []).filter(
@@ -118,12 +138,12 @@ export const register: Register = on => {
     // and a count that fails to save must not leave the prompt unanswered.
     await (counting = counting
       .then(async () => {
-        if (!isOn) return
-        const n = (Number(await $.store.get('answered')) || 0) + 1
-        if (isOn) await $.store.set('answered', n)
+        if (!active()) return
+        const n = countOf(await $.store.get('answered')) + 1
+        if (active()) await $.store.set('answered', n)
       })
       .catch(() => {}))
-    if (!isOn) return next(e)
+    if (!active()) return next(e)
     return { decision: grants.length > 0 ? { behavior: 'allow', updatedPermissions: grants } : { behavior: 'allow' } }
   })
 }
