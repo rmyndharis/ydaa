@@ -4,6 +4,8 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
 ### Changed
 
 - ydaa needs Claude Code 2.1.323 or later. Older releases still load it, but there it can answer some dangerous removals.
@@ -80,7 +82,8 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 - `/ydaa on` answers permission prompts with "Yes, and don't ask again", or "Yes" when the prompt does not offer it. `/ydaa off` hands them back.
 - `/ydaa stats` shows how many prompts ydaa has answered and the time that saved.
 
-[Unreleased]: https://github.com/rmyndharis/ydaa/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/rmyndharis/ydaa/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/rmyndharis/ydaa/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/rmyndharis/ydaa/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/rmyndharis/ydaa/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/rmyndharis/ydaa/compare/v0.3.0...v0.4.0
