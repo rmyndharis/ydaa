@@ -49,7 +49,7 @@ Commit subjects follow [Conventional Commits](https://www.conventionalcommits.or
 
 ydaa follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0, a minor version changes what ydaa answers or adds a feature, and a patch version only fixes bugs.
 
-The version lives in `.claude-plugin/plugin.json`. People install the release tag that `.claude-plugin/marketplace.json` names, not `main`, and Claude Code delivers an update to installed copies only when the version changes, so a change in behavior reaches users only in a new release. The entry names the repository by its `https://` URL rather than the `github` shorthand, because some Claude Code releases, 2.1.322 among them, update a `github` source over SSH only, which fails for anyone without a GitHub SSH key.
+The version lives in `.claude-plugin/plugin.json`. People install the release that `.claude-plugin/marketplace.json` names by tag and commit, not `main`, and Claude Code delivers an update to installed copies only when the version changes, so a change in behavior reaches users only in a new release. The entry names the repository by its `https://` URL rather than the `github` shorthand, because some Claude Code releases, 2.1.322 among them, update a `github` source over SSH only, which fails for anyone without a GitHub SSH key.
 
 To cut a release, as a maintainer:
 
@@ -57,8 +57,8 @@ To cut a release, as a maintainer:
 2. Set `version` in `.claude-plugin/plugin.json`.
 3. Commit both as `chore: release X.Y.Z`, push to `main`, and wait for CI to pass.
 4. Tag that commit and push the tag on its own: `git tag vX.Y.Z` then `git push origin vX.Y.Z`. The Release workflow checks the tag against `plugin.json` and publishes a GitHub release with that version's section of the changelog.
-5. Point installs at the new tag: set `ref` in `.claude-plugin/marketplace.json` to `vX.Y.Z`, commit it as `chore: point installs at X.Y.Z`, and push to `main`. Until then, installs and updates still get the previous release, and CI fails on any run in between.
+5. Point installs at the new tag: in `.claude-plugin/marketplace.json`, set `ref` to `vX.Y.Z` and `sha` to the commit it tags (`git rev-parse vX.Y.Z^{commit}`), commit it as `chore: point installs at X.Y.Z`, and push to `main`. Until then, installs and updates still get the previous release, and CI fails on any run in between.
 
 ## The tested Claude Code release
 
-CI installs the Claude Code release set as `CLAUDE_CODE_VERSION` in `.github/workflows/ci.yml` and checks that the README names the same one. To move to a newer release, change both in one commit. A weekly run tests against the newest release, because the hooks-module API is in early access and can change between releases.
+CI installs the Claude Code release set as `CLAUDE_CODE_VERSION` in `.github/workflows/ci.yml` and checks that the README names the same one, and that `engines` in `.claude-plugin/plugin.json` asks for it or later. To move to a newer release, change all three in one commit. A weekly run tests against the newest release, because the hooks-module API is in early access and can change between releases.

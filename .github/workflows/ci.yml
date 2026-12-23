@@ -13,7 +13,7 @@ permissions:
 
 env:
   # The release the README names as tested; the scheduled run takes the newest one.
-  CLAUDE_CODE_VERSION: ${{ github.event_name == 'schedule' && 'latest' || '2.1.322' }}
+  CLAUDE_CODE_VERSION: ${{ github.event_name == 'schedule' && 'latest' || '2.1.323' }}
 
 jobs:
   test:
@@ -26,9 +26,11 @@ jobs:
           node-version: 22
       - name: Install Claude Code
         run: npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
-      - name: Check the README names the tested release
+      - name: Check the README and plugin.json name the tested release
         if: github.event_name != 'schedule'
-        run: grep -Fq "tested with Claude Code $CLAUDE_CODE_VERSION." README.md
+        run: |
+          grep -Fq "tested with Claude Code $CLAUDE_CODE_VERSION." README.md
+          test "$(jq -r '.engines["claude-code"]' .claude-plugin/plugin.json)" = ">=$CLAUDE_CODE_VERSION"
       - name: Check the changelog covers the current version
         run: |
           awk -v heading="## [$(jq -r .version .claude-plugin/plugin.json)]" '
@@ -38,6 +40,9 @@ jobs:
       - name: Check installs get the newest release
         run: |
           newest=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-          test -n "$newest" && test "$(jq -r '.plugins[0].source.ref' .claude-plugin/marketplace.json)" = "$newest"
+          test -n "$newest"
+          test "$(jq -r '.plugins[0].source.ref' .claude-plugin/marketplace.json)" = "$newest"
+          git fetch --depth 1 origin "refs/tags/$newest:refs/tags/$newest"
+          test "$(jq -r '.plugins[0].source.sha' .claude-plugin/marketplace.json)" = "$(git rev-parse "$newest^{commit}")"
       - run: claude plugin validate --strict .
       - run: claude plugin test .

@@ -45,7 +45,7 @@ ydaa sits between being asked every time and not being asked at all. It clicks t
 
 ## Install
 
-ydaa needs a Claude Code release that supports function hooks in plugins. It is tested with Claude Code 2.1.322. The hooks-module API is in early access and can change between releases.
+ydaa needs Claude Code 2.1.323 or later, and is tested with Claude Code 2.1.323. Older releases do not check this, and ydaa still loads there. Run `claude update` first. The hooks-module API is in early access and can change between releases.
 
 In a Claude Code session:
 
@@ -64,6 +64,14 @@ claude plugin install ydaa --marketplace rmyndharis/ydaa
 In the desktop app, click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `rmyndharis/ydaa`, then **Add plugin**.
 
 ydaa installs switched off. Nothing changes until you run `/ydaa on`.
+
+## Update
+
+```sh
+claude plugin update ydaa
+```
+
+Then start a new session, or run `/reload-plugins` in an open one. Claude Code does not update plugins from a third-party marketplace by itself. To turn that on, open `/plugin`, go to the **Marketplaces** tab, select `ydaa`, and turn on auto-update.
 
 ## Usage
 
@@ -141,7 +149,7 @@ ydaa is one hooks module with no dependencies.
 | Path | Purpose |
 | --- | --- |
 | `.claude-plugin/plugin.json` | Plugin manifest |
-| `.claude-plugin/marketplace.json` | Makes this repository installable as a marketplace, from the latest release tag |
+| `.claude-plugin/marketplace.json` | Makes this repository installable as a marketplace, from the latest release |
 | `hooks/hooks.json` | Names the hooks module |
 | `hooks/register.ts` | The plugin |
 | `tests/ydaa.test.ts` | Tests, run by `claude plugin test` |
