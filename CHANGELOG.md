@@ -6,7 +6,16 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ### Changed
 
-- ydaa needs Claude Code 2.1.323 or later. Older releases still load it.
+- ydaa needs Claude Code 2.1.323 or later. Older releases still load it, but there it can answer some dangerous removals.
+- "Yes, and don't ask again" holds until you close Claude Code and is no longer saved to your settings. Rules saved by earlier versions stay until you remove them with `/permissions`.
+- ydaa leaves `rm`, `rmdir` and PowerShell's `Remove-Item` to you when Claude Code offers nothing beyond this one call, as for `rm -rf ~`.
+- ydaa leaves calls to you that name a Claude Code settings file, the `.claude` folder or its hooks, or that ask to leave the sandbox.
+- ydaa leaves MCP tools to you when Claude Code offers nothing beyond this one call, such as a tool its server marks as needing a person.
+- ydaa leaves `McpEvents`, `SavePlugin`, `SendFile` and `SendMessage` to you.
+
+### Fixed
+
+- A slow count no longer delays the answer to a prompt.
 
 ## [0.5.0] - 2026-12-13
 
