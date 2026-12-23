@@ -29,7 +29,7 @@ body:
     attributes:
       label: ydaa version
       description: The version `claude plugin list` shows for ydaa.
-      placeholder: 0.3.0
+      placeholder: X.Y.Z
     validations:
       required: true
   - type: input
@@ -37,7 +37,7 @@ body:
     attributes:
       label: Claude Code version
       description: The output of `claude --version`.
-      placeholder: 2.1.322
+      placeholder: X.Y.Z
     validations:
       required: true
   - type: dropdown

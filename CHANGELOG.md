@@ -4,6 +4,10 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+
+- ydaa needs Claude Code 2.1.323 or later. Older releases still load it.
+
 ## [0.5.0] - 2026-12-13
 
 ### Changed
