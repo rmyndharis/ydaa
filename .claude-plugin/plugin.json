@@ -4,5 +4,6 @@
   "description": "Yes, Don't Ask Again: after /ydaa on, this session's permission prompts are answered for you",
   "author": { "name": "Yudhi Armyndharis", "url": "https://github.com/rmyndharis" },
   "engines": { "claude-code": ">=2.1.323" },
+  "types": "./types/ydaa.d.ts",
   "license": "MIT"
 }

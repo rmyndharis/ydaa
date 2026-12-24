@@ -21,13 +21,12 @@ Include:
 
 In scope:
 
-- ydaa answering a prompt the README says is left to you: while it is off, in a mode it stays out of, or for one the README lists as always yours, such as a dangerous removal or a call that names your settings;
-- ydaa taking a mode switch or a grant the dialog did not offer, or writing one to your settings;
+- ydaa answering a prompt the README says is left to you: while it is off, in a mode it stays out of, or for a dialog the README lists as always yours;
+- ydaa taking a mode switch, or saving a grant the dialog did not offer;
 - ydaa staying on, or answering, after `/ydaa off` or once the session ends, as with `/clear`, `/resume` or `/branch`;
 - `/ydaa on` enabling ydaa from a non-user origin that the README says is refused, such as another plugin, a channel, a peer session or a scheduled trigger.
 
 Out of scope:
 
 - ydaa approving what Claude asks to do while it is on. That is what it is for; see [Before you turn it on](README.md#before-you-turn-it-on).
-- A script or an indirect command that does what the README lists as always yours without saying so. ydaa sees only the call; the README recommends the sandbox for the rest.
 - Flaws in Claude Code itself, such as in permission rules, modes or the hooks API. Report those to [Anthropic](https://github.com/anthropics/claude-code/security).

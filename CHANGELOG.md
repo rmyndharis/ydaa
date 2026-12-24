@@ -4,6 +4,13 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+
+- ydaa answers every permission prompt again, apart from the dialogs only a person may answer. The checks 0.6.0 added for `rm`, settings files, the `.claude` folder, sandbox exits and MCP tools are gone: they left ordinary work waiting for you.
+- "Yes, and don't ask again" is saved where the prompt offers it again, as before 0.6.0.
+- ydaa saves its count before it answers again, as before 0.6.0.
+- ydaa stays on through `/reload-plugins`. The one reload that replaces 0.6.0 or earlier still turns it off.
+
 ## [0.6.0] - 2026-12-23
 
 ### Changed
