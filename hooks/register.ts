@@ -1,29 +1,22 @@
-import type { ClassicHookInputs, EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
-// Tools whose prompts wait for a person in every permission mode.
+// Dialogs only a person may answer: Claude Code's own, then two tools it adds to MCP servers,
+// named mcp__<server>__<tool> (the server part can hold "__") or bare on an SDK server.
 const PERSON_ONLY = new Set([
-  'AskUserQuestion', 'ExitPlanMode', 'McpEvents', 'McpTaskShowQuestion', 'OfferChromeSetup', 'PublishPlugin',
-  'SavePlugin', 'SendFile', 'SendMessage', 'SendToProject', 'ShowOnboardingRolePicker',
+  'AskUserQuestion',
+  'ExitPlanMode',
+  'McpEvents',
+  'McpTaskShowQuestion',
+  'OfferChromeSetup',
+  'PublishPlugin',
+  'SavePlugin',
+  'SendFile',
+  'SendMessage',
+  'SendToProject',
+  'ShowOnboardingRolePicker',
 ])
-
-function isPersonOnly(e: ClassicHookInputs['PermissionRequest']): boolean {
-  // What a call writes into a file or says about itself is left out: it may mention any of the below.
-  const { content, description, new_source, new_string, old_string, prompt, ...call } = e.tool_input as Record<string, unknown>
-  const text = JSON.stringify(call)
-  const removal = e.tool_name === 'PowerShell' ? 'Remove-Item|rm|rmdir|ri|rd|del|erase' : 'rm|rmdir'
-  return (
-    PERSON_ONLY.has(e.tool_name) ||
-    // Two tools Claude Code adds to MCP servers. An SDK server's tools can go unprefixed.
-    /^(mcp__.+__)?(complete_authentication|save_task_files)$/.test(e.tool_name) ||
-    // Offered nothing beyond this one call: an MCP tool that needs a person, a removal Claude Code will not clear.
-    (!e.permission_suggestions?.length &&
-      (e.mcp_server !== undefined || RegExp(`(?<![\\w-])(${removal})(?![\\w.-])`, 'i').test(String(call.command)))) ||
-    // What could switch off your guards: leaving the sandbox, a settings file, the .claude folder or its hooks.
-    String(call.dangerouslyDisableSandbox) === 'true' ||
-    /([^\w.-]|\\[nrt])settings(\.local)?\.json|managed-settings/i.test(text) ||
-    /\.claude(\\[nrt]|[\\/]*(?![\w.\\/-])|[\\/]+(plugins[\\/][^"\s]*[\\/])?hooks(?![\w.-]))/i.test(text)
-  )
-}
+const MCP_PERSON_ONLY = new Set(['complete_authentication', 'save_task_files'])
+const isPersonOnly = (tool: string) => PERSON_ONLY.has(tool) || MCP_PERSON_ONLY.has(tool.replace(/^mcp__.+__/, ''))
 
 // Modes ydaa answers in: Manual, acceptEdits, and forked subagents under them.
 // Any other or missing mode is paused so new or unreported modes fail closed.
@@ -32,6 +25,9 @@ const isPaused = (mode: string | undefined) => !ANSWERING.has(mode ?? '')
 
 // Only the person at the prompt (or the host driving an SDK session) may enable ydaa.
 const CAN_ENABLE = new Set(['composer', 'bridge', 'sdk'])
+
+// Where the host keeps the switch for the session. Never with the transcript, which a resume would bring back.
+const ON = { plugin: 'ydaa', key: 'on' } as const
 
 // Roughly what a person spends reading one prompt and picking an answer.
 const SECONDS_PER_PROMPT = 2
@@ -80,32 +76,38 @@ function follow($: EngineInterface, isOn: boolean, mode: string | undefined, rep
 }
 
 export const register: Register = on => {
-  // Per session: a new session, another terminal, or this one after a reload
-  // keeps asking until /ydaa on is typed there.
+  // Per session: a new session or another terminal keeps asking until /ydaa on
+  // is typed there.
   let isOn = false
+  let epoch = 0
   // As the last prompt or permission request reported it. A plugin is not
   // told the mode a session starts in, so it is unknown until then.
   let mode: string | undefined
   let counting = Promise.resolve()
 
   on('session.start', async ($, e, next) => {
+    // A reload runs a new copy of this code in the same session. It takes the switch from the host before
+    // /ydaa exists in it, so that it cannot undo an answer typed meanwhile.
+    isOn = (await $.state.get(ON).catch(() => undefined))?.value === true
     await $.command.register({
       name: 'ydaa',
       description: "Yes, don't ask again: answer permission prompts for you",
       argumentHint: 'on|off|stats',
       immediate: true,
     })
-    // A reload starts off, and the host may still show the line the old copy pinned.
+    // The host may still show the line the old copy pinned.
     showStatus($, isOn, mode)
     return next(e)
   })
 
   // /clear, /resume and /branch end the session but keep this copy loaded, so
   // the next session would inherit the switch. Compaction does not end a session.
-  on('session.end', ($, e, next) => {
+  on('session.end', async ($, e, next) => {
     isOn = false
+    epoch++
     mode = undefined
     $.ui.status(undefined)
+    await $.state.set(ON, false).catch(() => {})
     return next(e)
   })
 
@@ -116,34 +118,44 @@ export const register: Register = on => {
 
   on('command.run', { command: 'ydaa' }, async ($, e) => {
     const arg = (e.args ?? '').trim().toLowerCase()
-    if (arg === 'stats') return { text: await counting.then(() => stats($)) }
+    if (arg === 'stats') return { text: await stats($) }
     if (arg === 'on' && !CAN_ENABLE.has(e.origin?.kind ?? ''))
       return { text: 'Only you can turn ydaa on. Type /ydaa on yourself.' }
     if (arg === 'on' || arg === 'off') {
+      if (arg === 'off') epoch++
       isOn = arg === 'on'
       showStatus($, isOn, mode)
+      await $.state.set(ON, isOn)
     } else if (arg !== '') return { text: 'Usage: /ydaa on|off|stats' }
     return {
       text: isOn
         ? `ydaa is on for this session: permission prompts get "Yes, and don't ask again" when offered, otherwise "Yes", except in auto or plan mode (Shift+Tab switches modes). /ydaa off hands them back.`
-        : `ydaa is off: permission prompts come to you. Its "don't ask again" answers hold until you close Claude Code; review them with /permissions.`,
+        : 'ydaa is off: permission prompts come to you. Rules saved while it was on stay; review them with /permissions.',
     }
   })
 
   // Answers without next(e): nobody is asked, so settings hooks that report a
   // pending prompt are not run for it. Managed hooks still run above this one.
-  on('classic.PermissionRequest', ($, e, next) => {
+  on('classic.PermissionRequest', async ($, e, next) => {
     if (!e.agent_id) mode = follow($, isOn, mode, e.permission_mode)
-    if (!isOn || isPaused(e.agent_id ? e.permission_mode : mode) || isPersonOnly(e)) return next(e)
-    // "Yes, and don't ask again for ..." is the prompt's own rule and folder grants; a mode switch ("allow all
-    // edits") is not. Kept until Claude Code closes: a saved rule would hold in every later session.
-    const grants = (e.permission_suggestions ?? [])
-      .filter(s => s.type === 'addDirectories' || (s.type === 'addRules' && s.behavior === 'allow'))
-      .map(s => ({ ...s, destination: 'session' as const }))
-    // Saved behind the answer. Serialized in this process; two sessions at once can still lose a count.
-    counting = counting
-      .then(async () => $.store.set('answered', countOf(await $.store.get('answered')) + 1))
-      .catch(() => {})
+    const turn = epoch
+    const active = () => isOn && epoch === turn && !isPaused(e.agent_id ? e.permission_mode : mode)
+    if (!active() || isPersonOnly(e.tool_name)) return next(e)
+    // "Yes, and don't ask again for ..." is the prompt's own rule and folder
+    // grants; a mode switch ("switch to auto mode", "allow all edits") is not.
+    const grants = (e.permission_suggestions ?? []).filter(
+      s => s.type === 'addDirectories' || (s.type === 'addRules' && s.behavior === 'allow'),
+    )
+    // Serialized in this process; two sessions at once can still lose a count,
+    // and a count that fails to save must not leave the prompt unanswered.
+    await (counting = counting
+      .then(async () => {
+        if (!active()) return
+        const n = countOf(await $.store.get('answered')) + 1
+        if (active()) await $.store.set('answered', n)
+      })
+      .catch(() => {}))
+    if (!active()) return next(e)
     return { decision: grants.length > 0 ? { behavior: 'allow', updatedPermissions: grants } : { behavior: 'allow' } }
   })
 }
