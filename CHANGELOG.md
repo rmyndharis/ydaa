@@ -4,6 +4,8 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
 ### Changed
 
 - ydaa answers every permission prompt again, apart from the dialogs only a person may answer. The checks 0.6.0 added for `rm`, settings files, the `.claude` folder, sandbox exits and MCP tools are gone: they left ordinary work waiting for you.
@@ -89,7 +91,8 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 - `/ydaa on` answers permission prompts with "Yes, and don't ask again", or "Yes" when the prompt does not offer it. `/ydaa off` hands them back.
 - `/ydaa stats` shows how many prompts ydaa has answered and the time that saved.
 
-[Unreleased]: https://github.com/rmyndharis/ydaa/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/rmyndharis/ydaa/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/rmyndharis/ydaa/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/rmyndharis/ydaa/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/rmyndharis/ydaa/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/rmyndharis/ydaa/compare/v0.4.0...v0.4.1
