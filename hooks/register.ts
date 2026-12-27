@@ -111,15 +111,42 @@ async function syncHost($: EngineInterface, state: SwitchState): Promise<void> {
   }
 }
 
+interface CounterState {
+  pending: number
+  flushing: Promise<void> | undefined
+}
+
+async function flushCounts($: EngineInterface, counter: CounterState): Promise<void> {
+  while (counter.flushing) await counter.flushing
+  if (counter.pending === 0) return
+  const run = (async () => {
+    while (counter.pending > 0) {
+      await Promise.resolve()
+      const delta = counter.pending
+      counter.pending = 0
+      try {
+        await $.store.set('answered', countOf(await $.store.get('answered')) + delta)
+      } catch {
+        return
+      }
+    }
+  })()
+  counter.flushing = run
+  try {
+    await run
+  } finally {
+    if (counter.flushing === run) counter.flushing = undefined
+  }
+}
+
 export const register: Register = on => {
   // Per session: a new session or another terminal keeps asking until /ydaa on
   // is typed there.
   const state: SwitchState = { isOn: false, gen: 0, syncedGen: 0, hostDirty: false, syncTask: undefined }
-  let epoch = 0
   // As the last prompt or permission request reported it. A plugin is not
   // told the mode a session starts in, so it is unknown until then.
   let mode: string | undefined
-  let counting = Promise.resolve()
+  const counter: CounterState = { pending: 0, flushing: undefined }
 
   on('session.start', async ($, e, next) => {
     // A reload runs a new copy of this code in the same session. Read the saved switch only on a fresh copy,
@@ -151,7 +178,6 @@ export const register: Register = on => {
   // the next session would inherit the switch. Compaction does not end a session.
   on('session.end', async ($, e, next) => {
     state.isOn = false
-    epoch++
     state.gen++
     const endGen = state.gen
     mode = undefined
@@ -168,6 +194,7 @@ export const register: Register = on => {
     } catch {
       state.hostDirty = true
     }
+    await flushCounts($, counter)
     return next(e)
   })
 
@@ -181,6 +208,7 @@ export const register: Register = on => {
     const arg = (e.args ?? '').trim().toLowerCase()
     if (arg === 'stats') {
       if (state.hostDirty && !state.syncTask) void syncHost($, state)
+      await flushCounts($, counter)
       return { text: await stats($) }
     }
     if (arg === 'on' && !CAN_ENABLE.has(e.origin?.kind ?? ''))
@@ -188,7 +216,6 @@ export const register: Register = on => {
     let target = state.isOn
     if (arg === 'on' || arg === 'off') {
       target = arg === 'on'
-      if (!target) epoch++
       state.gen++
       state.isOn = target
       showStatus($, state.isOn, mode)
@@ -204,26 +231,18 @@ export const register: Register = on => {
 
   // Answers without next(e): nobody is asked, so settings hooks that report a
   // pending prompt are not run for it. Managed hooks still run above this one.
-  on('classic.PermissionRequest', async ($, e, next) => {
+  on('classic.PermissionRequest', ($, e, next) => {
     if (!e.agent_id) mode = follow($, state.isOn, mode, e.permission_mode)
-    const turn = epoch
-    const active = () => state.isOn && epoch === turn && !isPaused(e.agent_id ? e.permission_mode : mode)
-    if (!active() || isPersonOnly(e.tool_name)) return next(e)
+    if (!state.isOn || isPaused(e.agent_id ? e.permission_mode : mode) || isPersonOnly(e.tool_name)) return next(e)
     // "Yes, and don't ask again for ..." is the prompt's own rule and folder
     // grants; a mode switch ("switch to auto mode", "allow all edits") is not.
     const grants = (e.permission_suggestions ?? []).filter(
       s => s.type === 'addDirectories' || (s.type === 'addRules' && s.behavior === 'allow'),
     )
-    // Serialized in this process; two sessions at once can still lose a count,
-    // and a count that fails to save must not leave the prompt unanswered.
-    await (counting = counting
-      .then(async () => {
-        if (!active()) return
-        const n = countOf(await $.store.get('answered')) + 1
-        if (active()) await $.store.set('answered', n)
-      })
-      .catch(() => {}))
-    if (!active()) return next(e)
+    // Count asynchronously in batches so store I/O never delays answering; a
+    // failed save must not block future batches or leave the prompt unanswered.
+    counter.pending++
+    void flushCounts($, counter)
     return { decision: grants.length > 0 ? { behavior: 'allow', updatedPermissions: grants } : { behavior: 'allow' } }
   })
 }
