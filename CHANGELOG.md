@@ -4,6 +4,8 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-27
+
 ### Changed
 
 - Permission prompts are answered immediately while counts save in background batches. `/ydaa stats` waits for pending counts to flush before reporting, and ending a session saves the off state before flushing counts.
@@ -104,7 +106,8 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 - `/ydaa on` answers permission prompts with "Yes, and don't ask again", or "Yes" when the prompt does not offer it. `/ydaa off` hands them back.
 - `/ydaa stats` shows how many prompts ydaa has answered and the time that saved.
 
-[Unreleased]: https://github.com/rmyndharis/ydaa/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/rmyndharis/ydaa/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/rmyndharis/ydaa/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/rmyndharis/ydaa/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/rmyndharis/ydaa/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/rmyndharis/ydaa/compare/v0.4.1...v0.5.0
