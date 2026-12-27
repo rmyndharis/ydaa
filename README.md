@@ -111,7 +111,7 @@ Hooks from your organization's managed settings run before ydaa and can still re
 
 Claude Code can hold other prompts for a person whatever a hook answers, such as a call to a tool its MCP server marks as needing one, and ydaa does not tell those apart. It answers them like any other: the dialog can still wait for you, but your own `PermissionRequest` hooks do not run for it, and `/ydaa stats` counts it.
 
-The whole plugin is under 170 lines in [`hooks/register.ts`](hooks/register.ts). It is kept short so you can read all of it before you turn it on.
+The whole plugin is under 260 lines in [`hooks/register.ts`](hooks/register.ts). It is kept short so you can read all of it before you turn it on.
 
 ## Before you turn it on
 
@@ -121,15 +121,23 @@ The whole plugin is under 170 lines in [`hooks/register.ts`](hooks/register.ts).
   ```json
   {
     "permissions": {
-      "deny": ["Bash(git push:*)", "Bash(curl:*)", "Read(./.env)"]
+      "deny": [
+        "Bash(git push:*)",
+        "Bash(curl:*)",
+        "Read(./.env)",
+        "Edit(.claude/**)",
+        "Write(.claude/**)",
+        "Edit(~/.claude/**)",
+        "Write(~/.claude/**)"
+      ]
     }
   }
   ```
 
-  Deny rules match a call as it is written, so `Bash(git push:*)` does not catch every way to push. Treat them as a seatbelt, not a sandbox.
-- **It stays out of auto and plan modes.** Auto mode replaces most prompts with a classifier, and the prompts it still shows are meant for you, such as the one after the classifier blocks 3 times in a row or 20 times in a session; plan mode prompts when a call tries to write or run before a plan is approved. ydaa leaves both alone (along with residual safety prompts in `bypassPermissions` mode). To have ydaa answer prompts, switch to Manual with `Shift+Tab`, or set `"defaultMode": "default"` under `permissions` in `~/.claude/settings.json` to start every session there.
+  The `Edit` and `Write` rules protect Claude Code's settings and hooks files so a prompt-injected session cannot edit away your deny rules. Deny rules match a call as it is written, so `Bash(git push:*)` does not catch every way to push. Treat them as a seatbelt, not a sandbox.
+- **It stays out of auto and plan modes.** Auto mode replaces most prompts with a classifier, and the prompts it still shows are meant for you, such as the one after the classifier blocks 3 times in a row or 20 times in a session; plan mode prompts when a call tries to write or run before a plan is approved. ydaa leaves both alone, and also leaves residual safety prompts in `bypassPermissions` mode to you; in Manual and `acceptEdits` modes, ydaa answers every permission prompt outside the dialogs only a person may answer (even calls that `bypassPermissions` would still ask about), so deny rules are what stop dangerous calls there. To have ydaa answer prompts, switch to Manual with `Shift+Tab`, or set `"defaultMode": "default"` under `permissions` in `~/.claude/settings.json` to start every session there.
 - **The switch covers one session.** `/ydaa on` holds until you run `/ydaa off` or the session ends, as it does when you start over with `/clear`, switch with `/resume`, branch the conversation with `/branch`, or close it. Only you (or the host driving an SDK session) can turn ydaa on; calls from another plugin, a channel, a peer session or a scheduled trigger are refused. Whatever comes next (a new conversation in the same terminal, or another terminal) starts with ydaa off, and ydaa answers nothing there until you type `/ydaa on` in it. Compacting a long conversation does not end the session, and neither does `/reload-plugins`, so ydaa stays on through both. Claude Code holds the switch for the session only: it is not written to your settings or to the transcript, so `claude --continue` starts with ydaa off.
-- **Rules ydaa saved are shared, and they stay.** They are ordinary permission rules, in the same settings files as the ones you save by hand, so they hold after `/ydaa off` and in every other session that reads those settings: a rule saved for `npm test` in one terminal means no prompt for `npm test` in another terminal on the same project. Review and remove them with `/permissions`, or edit the settings file.
+- **Rules ydaa saved are shared, and they stay.** They are ordinary permission rules, in the same settings files as the ones you save by hand, so they hold after `/ydaa off` and in every other session that reads those settings: a rule saved for `npm test` in one terminal means no prompt for `npm test` in another terminal on the same project. Because they are ordinary saved allow rules, they also bypass `auto` mode's classifier in later sessions until you remove them with `/permissions` or edit the settings file.
 - **Ask rules and confirmation prompts from hooks are answered too.** A call that matches an `ask` rule in your settings, or that a plugin or settings hook asks you to confirm (for example a `PreToolUse` hook that returns `ask`), raises the same dialog, and ydaa answers it like any other. If a rule or hook exists to make you look at something, make it deny instead, or keep ydaa off.
 
 ## Uninstall
