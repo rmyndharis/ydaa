@@ -75,10 +75,46 @@ function follow($: EngineInterface, isOn: boolean, mode: string | undefined, rep
   return reported
 }
 
+interface SwitchState {
+  isOn: boolean
+  gen: number
+  syncedGen: number
+  hostDirty: boolean
+  syncTask: Promise<void> | undefined
+}
+
+async function syncHost($: EngineInterface, state: SwitchState): Promise<void> {
+  // Serialize overlapping writes so each caller uses its own $ if an earlier dispatch fails or falls behind.
+  while (state.syncTask) await state.syncTask
+  if (state.syncedGen === state.gen && !state.hostDirty) return
+  const run = (async () => {
+    while (state.syncedGen !== state.gen || state.hostDirty) {
+      const gen = state.gen
+      const value = state.isOn
+      try {
+        await $.state.set(ON, value)
+      } catch {
+        state.hostDirty = true
+        return
+      }
+      if (gen === state.gen) {
+        state.syncedGen = gen
+        state.hostDirty = false
+      }
+    }
+  })()
+  state.syncTask = run
+  try {
+    await run
+  } finally {
+    if (state.syncTask === run) state.syncTask = undefined
+  }
+}
+
 export const register: Register = on => {
   // Per session: a new session or another terminal keeps asking until /ydaa on
   // is typed there.
-  let isOn = false
+  const state: SwitchState = { isOn: false, gen: 0, syncedGen: 0, hostDirty: false, syncTask: undefined }
   let epoch = 0
   // As the last prompt or permission request reported it. A plugin is not
   // told the mode a session starts in, so it is unknown until then.
@@ -86,49 +122,81 @@ export const register: Register = on => {
   let counting = Promise.resolve()
 
   on('session.start', async ($, e, next) => {
-    // A reload runs a new copy of this code in the same session. It takes the switch from the host before
-    // /ydaa exists in it, so that it cannot undo an answer typed meanwhile.
-    isOn = (await $.state.get(ON).catch(() => undefined))?.value === true
-    await $.command.register({
-      name: 'ydaa',
-      description: "Yes, don't ask again: answer permission prompts for you",
-      argumentHint: 'on|off|stats',
-      immediate: true,
-    })
+    // A reload runs a new copy of this code in the same session. Read the saved switch only on a fresh copy,
+    // and apply it only after /ydaa registers and only if nothing changed the switch meanwhile.
+    let saved = false
+    if (state.gen === 0) {
+      try {
+        saved = (await $.state.get(ON))?.value === true
+      } catch {}
+    }
+    try {
+      await $.command.register({
+        name: 'ydaa',
+        description: "Yes, don't ask again: answer permission prompts for you",
+        argumentHint: 'on|off|stats',
+        immediate: true,
+      })
+    } catch (err) {
+      if (state.gen === 0) $.ui.status(undefined)
+      throw err
+    }
+    if (state.gen === 0) state.isOn = saved
     // The host may still show the line the old copy pinned.
-    showStatus($, isOn, mode)
+    showStatus($, state.isOn, mode)
     return next(e)
   })
 
   // /clear, /resume and /branch end the session but keep this copy loaded, so
   // the next session would inherit the switch. Compaction does not end a session.
   on('session.end', async ($, e, next) => {
-    isOn = false
+    state.isOn = false
     epoch++
+    state.gen++
+    const endGen = state.gen
     mode = undefined
     $.ui.status(undefined)
-    await $.state.set(ON, false).catch(() => {})
+    // Do not wait behind an in-flight command write; session.end has a short budget. If one is running, leave
+    // syncedGen behind so that loop writes false again after its older write settles.
+    try {
+      await $.state.set(ON, false)
+      if (endGen !== state.gen) state.hostDirty = true
+      else if (!state.syncTask) {
+        state.syncedGen = endGen
+        state.hostDirty = false
+      }
+    } catch {
+      state.hostDirty = true
+    }
     return next(e)
   })
 
   on('classic.UserPromptSubmit', ($, e, next) => {
-    if (!e.agent_id) mode = follow($, isOn, mode, e.permission_mode)
+    if (!e.agent_id) mode = follow($, state.isOn, mode, e.permission_mode)
+    if (state.hostDirty && !state.syncTask) void syncHost($, state)
     return next(e)
   })
 
   on('command.run', { command: 'ydaa' }, async ($, e) => {
     const arg = (e.args ?? '').trim().toLowerCase()
-    if (arg === 'stats') return { text: await stats($) }
+    if (arg === 'stats') {
+      if (state.hostDirty && !state.syncTask) void syncHost($, state)
+      return { text: await stats($) }
+    }
     if (arg === 'on' && !CAN_ENABLE.has(e.origin?.kind ?? ''))
       return { text: 'Only you can turn ydaa on. Type /ydaa on yourself.' }
+    let target = state.isOn
     if (arg === 'on' || arg === 'off') {
-      if (arg === 'off') epoch++
-      isOn = arg === 'on'
-      showStatus($, isOn, mode)
-      await $.state.set(ON, isOn)
+      target = arg === 'on'
+      if (!target) epoch++
+      state.gen++
+      state.isOn = target
+      showStatus($, state.isOn, mode)
+      await syncHost($, state)
     } else if (arg !== '') return { text: 'Usage: /ydaa on|off|stats' }
+    else if (state.hostDirty && !state.syncTask) void syncHost($, state)
     return {
-      text: isOn
+      text: target
         ? `ydaa is on for this session: permission prompts get "Yes, and don't ask again" when offered, otherwise "Yes", except in auto or plan mode (Shift+Tab switches modes). /ydaa off hands them back.`
         : 'ydaa is off: permission prompts come to you. Rules saved while it was on stay; review them with /permissions.',
     }
@@ -137,9 +205,9 @@ export const register: Register = on => {
   // Answers without next(e): nobody is asked, so settings hooks that report a
   // pending prompt are not run for it. Managed hooks still run above this one.
   on('classic.PermissionRequest', async ($, e, next) => {
-    if (!e.agent_id) mode = follow($, isOn, mode, e.permission_mode)
+    if (!e.agent_id) mode = follow($, state.isOn, mode, e.permission_mode)
     const turn = epoch
-    const active = () => isOn && epoch === turn && !isPaused(e.agent_id ? e.permission_mode : mode)
+    const active = () => state.isOn && epoch === turn && !isPaused(e.agent_id ? e.permission_mode : mode)
     if (!active() || isPersonOnly(e.tool_name)) return next(e)
     // "Yes, and don't ask again for ..." is the prompt's own rule and folder
     // grants; a mode switch ("switch to auto mode", "allow all edits") is not.
