@@ -16,7 +16,11 @@ const PERSON_ONLY = new Set([
   'ShowOnboardingRolePicker',
 ])
 const MCP_PERSON_ONLY = new Set(['complete_authentication', 'save_task_files'])
-const isPersonOnly = (tool: string) => PERSON_ONLY.has(tool) || MCP_PERSON_ONLY.has(tool.replace(/^mcp__.+__/, ''))
+function isPersonOnly(tool: string | undefined): boolean {
+  if (typeof tool !== 'string') return true
+  const name = tool.trim()
+  return !name || PERSON_ONLY.has(name) || MCP_PERSON_ONLY.has(name.replace(/^mcp__.*__/s, ''))
+}
 
 // Modes ydaa answers in: Manual, acceptEdits, and forked subagents under them.
 // Any other or missing mode is paused so new or unreported modes fail closed.
@@ -70,7 +74,7 @@ function showStatus($: EngineInterface, isOn: boolean, mode: string | undefined)
 // Switching modes raises no event of its own, so the status line follows the
 // mode each event reports. Returns the mode to keep.
 function follow($: EngineInterface, isOn: boolean, mode: string | undefined, reported: string | undefined) {
-  if (!reported || reported === mode) return mode
+  if (typeof reported !== 'string' || !reported.trim() || reported === mode) return mode
   if (isOn) showStatus($, true, reported)
   return reported
 }
@@ -115,16 +119,12 @@ async function flushCounts($: EngineInterface, counter: CounterState): Promise<v
   while (counter.flushing) await counter.flushing
   if (counter.pending === 0) return
   const run = (async () => {
-    while (counter.pending > 0) {
-      await Promise.resolve()
-      const delta = counter.pending
-      counter.pending = 0
-      try {
-        await $.store.set('answered', countOf(await $.store.get('answered')) + delta)
-      } catch {
-        return
-      }
-    }
+    await Promise.resolve()
+    const delta = counter.pending
+    counter.pending = 0
+    try {
+      await $.store.set('answered', countOf(await $.store.get('answered')) + delta)
+    } catch {}
   })()
   counter.flushing = run
   try {
@@ -165,11 +165,9 @@ export const register: Register = on => {
     } catch (err) {
       if (state.gen === 0) {
         $.ui.status(undefined)
-        if (saved || readFailed) {
-          state.gen = 1
-          await syncHost($, state)
-        }
+        if (saved || readFailed) state.gen = 1
       }
+      if (state.syncedGen !== state.gen) await syncHost($, state)
       throw err
     }
     if (state.gen === 0) {
@@ -215,7 +213,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'ydaa' }, async ($, e) => {
-    const arg = (e.args ?? '').trim().toLowerCase()
+    const arg = String(e.args ?? '').trim().toLowerCase()
     if (arg === 'stats') {
       if (state.syncedGen !== state.gen) void syncHost($, state)
       await flushCounts($, counter)
@@ -246,8 +244,8 @@ export const register: Register = on => {
     if (!state.isOn || isPaused(e.permission_mode) || isPersonOnly(e.tool_name)) return next(e)
     // "Yes, and don't ask again for ..." is the prompt's own rule and folder
     // grants; a mode switch ("switch to auto mode", "allow all edits") is not.
-    const grants = (e.permission_suggestions ?? []).filter(
-      s => s.type === 'addDirectories' || (s.type === 'addRules' && s.behavior === 'allow'),
+    const grants = (Array.isArray(e.permission_suggestions) ? e.permission_suggestions : []).filter(
+      s => s?.type === 'addDirectories' || (s?.type === 'addRules' && s.behavior === 'allow'),
     )
     // Count asynchronously in batches so store I/O never delays answering; a
     // failed save must not block future batches or leave the prompt unanswered.
