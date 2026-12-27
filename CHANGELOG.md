@@ -4,6 +4,10 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+
+- Permission prompts are answered immediately while counts save in background batches. `/ydaa stats` waits for pending counts to flush before reporting, and ending a session saves the off state before flushing counts.
+
 ### Fixed
 
 - Startup stays off and clears any stale status line if `/ydaa` cannot register or session state fails to load.
