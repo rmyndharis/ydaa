@@ -1094,3 +1094,715 @@ test('session.end unload clears status, stops answering, and reconciles a failed
   await synced.entered
   expect(hostValue).toBe(false)
 })
+
+test('a second session.start after reload hydration keeps ydaa on without re-reading state', async ($, on) => {
+  const statuses: Array<string | undefined> = []
+  let readCalls = 0
+  let failRegister = false
+  mock.store(on)
+  on('state.get', { plugin: 'ydaa', key: 'on' }, () => {
+    readCalls++
+    if (readCalls === 1) return { value: { value: true, version: 1 } }
+    return { deny: 'state read failed' }
+  })
+  on('command.register', (_, e) => {
+    if (failRegister) return { deny: 'register denied' }
+    return { value: { command: e.name } }
+  })
+  on('ui.status', (_, e) => {
+    statuses.push(e.text)
+    return { value: undefined }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect(readCalls).toBe(1)
+  expect(statuses.at(-1)).toBe('on, except in auto or plan mode')
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+
+  // A repeated session.start must not re-read host state or turn ydaa off.
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect(readCalls).toBe(1)
+  expect(statuses.at(-1)).toBe('auto-answering permission prompts')
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+
+  // A failed command.register on a later session.start must not clear the active status line.
+  failRegister = true
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect(readCalls).toBe(1)
+  expect(statuses.at(-1)).toBe('auto-answering permission prompts')
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+})
+
+test('session.start reconciles a failed session.end state write before the next reload', async ($, on) => {
+  let hostValue: boolean | undefined
+  let failWrites = false
+  mock.store(on)
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (failWrites) return { deny: 'state write denied' }
+    const res = await next(e)
+    hostValue = e.value
+    return res
+  })
+
+  await ydaa($, 'on')
+  expect(hostValue).toBe(true)
+  failWrites = true
+  await $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  expect(hostValue).toBe(true)
+
+  failWrites = false
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect(hostValue).toBe(false)
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+})
+
+test('session.start after a failed state.get reconciles host state off', async ($, on) => {
+  let hostValue: boolean | undefined = true
+  let failWrites = true
+  const synced = gate()
+  mock.store(on)
+  on('state.get', { plugin: 'ydaa', key: 'on' }, () => ({ deny: 'state unavailable' }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (failWrites) return { deny: 'state write denied' }
+    const res = await next(e)
+    hostValue = e.value
+    synced.mark()
+    return res
+  })
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('classic.UserPromptSubmit', () => ({}))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+  expect(hostValue).toBe(true)
+
+  failWrites = false
+  await $.classic.UserPromptSubmit({ prompt: 'after recovery', permission_mode: 'default' })
+  await synced.entered
+  expect(hostValue).toBe(false)
+})
+
+test('session.start failing command.register on reload reconciles host state off', async ($, on) => {
+  let hostValue: boolean | undefined = true
+  let failRegister = true
+  mock.store(on)
+  on('state.get', { plugin: 'ydaa', key: 'on' }, () => ({ value: { value: hostValue === true, version: 1 } }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    const res = await next(e)
+    hostValue = e.value
+    return res
+  })
+  on('command.register', (_, e) => {
+    if (failRegister) return { deny: 'register denied' }
+    return { value: { command: e.name } }
+  })
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect(hostValue).toBe(false)
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+
+  // A later session.start after failing closed must stay off rather than resurrecting ydaa.
+  failRegister = false
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect(hostValue).toBe(false)
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+})
+
+test('session.start waits on an in-flight command write after session.end and repairs if it fails', async ($, on) => {
+  const firstOnWrite = gate()
+  let hostValue: boolean | undefined
+  let onWrites = 0
+  let falseWrites = 0
+  mock.store(on)
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (e.value === true && ++onWrites === 1) {
+      firstOnWrite.mark()
+      await firstOnWrite.wait
+      hostValue = true
+      return next(e)
+    }
+    const n = ++falseWrites
+    if (e.value === false && (n === 2 || n === 3)) return { deny: 'prior caller retry failed' }
+    hostValue = e.value
+    return next(e)
+  })
+
+  const turningOn = ydaa($, 'on')
+  await firstOnWrite.entered
+  await $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  expect(hostValue).toBe(false)
+
+  // New session starts before the old /ydaa on write settles; old write lands true then prior retries fail.
+  let started = false
+  const starting = $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true }).then(() => {
+    started = true
+  })
+  await flush()
+  expect(started).toBe(false)
+  firstOnWrite.release()
+  await Promise.all([turningOn, starting])
+  expect(started).toBe(true)
+  expect(falseWrites).toBe(4)
+  expect(hostValue).toBe(false)
+})
+
+for (const trigger of ['UserPromptSubmit', 'bare /ydaa', '/ydaa stats'] as const) {
+  test(`${trigger} retries host sync if an in-flight /ydaa on write subsequently fails`, async ($, on) => {
+    const firstWrite = gate()
+    const repaired = gate()
+    let hostValue: boolean | undefined
+    let writes = 0
+    mock.store(on)
+    on('ui.status', () => ({ value: undefined }))
+    on('classic.UserPromptSubmit', () => ({}))
+    on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+      if (++writes === 1) {
+        firstWrite.mark()
+        await firstWrite.wait
+        return { deny: 'transient write failure' }
+      }
+      const res = await next(e)
+      hostValue = e.value
+      repaired.mark()
+      return res
+    })
+
+    const turningOn = ydaa($, 'on')
+    await firstWrite.entered
+    if (trigger === 'UserPromptSubmit') {
+      await $.classic.UserPromptSubmit({ prompt: 'work', permission_mode: 'default' })
+    } else if (trigger === 'bare /ydaa') {
+      expect(await ydaa($, '')).toContain('ydaa is on for this session')
+    } else {
+      expect(await ydaa($, 'stats')).toContain("ydaa hasn't answered a permission prompt yet.")
+    }
+    firstWrite.release()
+    await turningOn
+    await repaired.entered
+    await flush()
+    expect(hostValue).toBe(true)
+  })
+}
+
+test('session.end heals host state when an overlapping newer /ydaa on write fails', async ($, on) => {
+  const endWrite = gate()
+  const onWrite = gate()
+  const repaired = gate()
+  let hostValue: boolean | undefined
+  let onCalls = 0
+  mock.store(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (e.value === false) {
+      endWrite.mark()
+      await endWrite.wait
+      hostValue = false
+      return next(e)
+    }
+    if (++onCalls === 1) {
+      onWrite.mark()
+      await onWrite.wait
+      return { deny: 'command write failed' }
+    }
+    const res = await next(e)
+    hostValue = true
+    repaired.mark()
+    return res
+  })
+
+  const ending = $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  await endWrite.entered
+  const turningOn = ydaa($, 'on')
+  await onWrite.entered
+  endWrite.release()
+  await ending
+  onWrite.release()
+  await turningOn
+  await repaired.entered
+  await flush()
+  expect(hostValue).toBe(true)
+})
+
+test('session.end heals host state when an older in-flight /ydaa on clobbers and fails its retry', async ($, on) => {
+  const firstOnWrite = gate()
+  const repaired = gate()
+  let hostValue: boolean | undefined
+  let onCalls = 0
+  let offCalls = 0
+  mock.store(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (e.value === true && ++onCalls === 1) {
+      firstOnWrite.mark()
+      await firstOnWrite.wait
+      hostValue = true
+      return next(e)
+    }
+    const n = ++offCalls
+    if (n === 2) return { deny: 'old command retry failed' }
+    const res = await next(e)
+    hostValue = false
+    if (n === 3) repaired.mark()
+    return res
+  })
+
+  const turningOn = ydaa($, 'on')
+  await firstOnWrite.entered
+  await $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  expect(hostValue).toBe(false)
+  firstOnWrite.release()
+  await turningOn
+  await repaired.entered
+  await flush()
+  expect(hostValue).toBe(false)
+})
+
+test('late session.end write overlapping a newer /ydaa on still converges host state to on', async ($, on) => {
+  const endWrite = gate()
+  const onWrite = gate()
+  let hostValue: boolean | undefined
+  let endCalls = 0
+  let onCalls = 0
+  mock.store(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (e.value === false && ++endCalls === 1) {
+      endWrite.mark()
+      await endWrite.wait
+      hostValue = false
+      return next(e)
+    }
+    if (e.value === true && ++onCalls === 1) {
+      hostValue = true
+      onWrite.mark()
+      await onWrite.wait
+      return next(e)
+    }
+    hostValue = e.value
+    return next(e)
+  })
+
+  // session.end starts writing false (slow), then /ydaa on starts writing true.
+  const ending = $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  await endWrite.entered
+  const turningOn = ydaa($, 'on')
+  await onWrite.entered
+  expect(hostValue).toBe(true)
+
+  // session.end lands second on the host (clobbering true -> false) and settles before /ydaa on's response returns.
+  endWrite.release()
+  await ending
+  expect(hostValue).toBe(false)
+
+  // /ydaa on's first write now resolves; syncHost must notice the clobber and re-write true.
+  onWrite.release()
+  expect(await turningOn).toContain('ydaa is on for this session')
+  expect(hostValue).toBe(true)
+})
+
+test('late session.end write rejecting after clobbering an in-flight /ydaa on still converges to on', async ($, on) => {
+  const endWrite = gate()
+  const onWrite = gate()
+  let hostValue: boolean | undefined
+  let onCalls = 0
+  mock.store(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (e.value === false) {
+      endWrite.mark()
+      await endWrite.wait
+      hostValue = false
+      return { deny: 'timed out after writing' }
+    }
+    if (++onCalls === 1) {
+      hostValue = true
+      onWrite.mark()
+      await onWrite.wait
+      return next(e)
+    }
+    hostValue = true
+    return next(e)
+  })
+
+  const ending = $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  await endWrite.entered
+  const turningOn = ydaa($, 'on')
+  await onWrite.entered
+  endWrite.release()
+  await ending
+  expect(hostValue).toBe(false)
+  onWrite.release()
+  expect(await turningOn).toContain('ydaa is on for this session')
+  expect(hostValue).toBe(true)
+})
+
+test('late session.end settling after a finished /ydaa on reconciles host state to on', async ($, on) => {
+  const endWrite = gate()
+  const repaired = gate()
+  let hostValue: boolean | undefined
+  let onCalls = 0
+  mock.store(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (e.value === false) {
+      endWrite.mark()
+      await endWrite.wait
+      hostValue = false
+      return next(e)
+    }
+    hostValue = true
+    const res = await next(e)
+    if (++onCalls === 2) repaired.mark()
+    return res
+  })
+
+  const ending = $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  await endWrite.entered
+  expect(await ydaa($, 'on')).toContain('ydaa is on for this session')
+  expect(hostValue).toBe(true)
+
+  // session.end's stale false write lands after /ydaa on already finished, then heals back to true.
+  endWrite.release()
+  await ending
+  await repaired.entered
+  await flush()
+  expect(hostValue).toBe(true)
+})
+
+test('late session.end rejecting after a finished /ydaa on reconciles host state to on', async ($, on) => {
+  const endWrite = gate()
+  const repaired = gate()
+  let hostValue: boolean | undefined
+  let onCalls = 0
+  mock.store(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (e.value === false) {
+      endWrite.mark()
+      await endWrite.wait
+      hostValue = false
+      return { deny: 'timed out after writing' }
+    }
+    hostValue = true
+    const res = await next(e)
+    if (++onCalls === 2) repaired.mark()
+    return res
+  })
+
+  const ending = $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  await endWrite.entered
+  expect(await ydaa($, 'on')).toContain('ydaa is on for this session')
+  expect(hostValue).toBe(true)
+
+  // session.end's stale false write clobbers host and rejects after /ydaa on finished, then heals back to true.
+  endWrite.release()
+  await ending
+  await repaired.entered
+  await flush()
+  expect(hostValue).toBe(true)
+})
+
+test('session.end repairs host after an older /ydaa on clobbers and fails before end settles', async ($, on) => {
+  const onWrite = gate()
+  const endWrite = gate()
+  const repaired = gate()
+  let hostValue: boolean | undefined
+  let onCalls = 0
+  let offCalls = 0
+  mock.store(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (e.value === true && ++onCalls === 1) {
+      onWrite.mark()
+      await onWrite.wait
+      hostValue = true
+      return next(e)
+    }
+    const n = ++offCalls
+    if (n === 1) {
+      hostValue = false
+      endWrite.mark()
+      await endWrite.wait
+      return next(e)
+    }
+    if (n === 2) return { deny: 'old command retry failed' }
+    const res = await next(e)
+    hostValue = false
+    if (n === 3) repaired.mark()
+    return res
+  })
+
+  const turningOn = ydaa($, 'on')
+  await onWrite.entered
+  // session.end writes false on host, but its response is delayed until after /ydaa on clobbers and exits.
+  const ending = $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  await endWrite.entered
+  expect(hostValue).toBe(false)
+
+  // /ydaa on lands second (clobbering false -> true), fails its retry, and clears syncTask before session.end settles.
+  onWrite.release()
+  await turningOn
+  expect(hostValue).toBe(true)
+
+  endWrite.release()
+  await ending
+  await repaired.entered
+  await flush()
+  expect(hostValue).toBe(false)
+})
+
+test('follow-up prompt arriving during a failing batch 1 is drained cleanly in batch 2', async ($, on) => {
+  const firstRead = gate()
+  const wrote = gate()
+  let reads = 0
+  let answered = 0
+  on('ui.status', () => ({ value: undefined }))
+  on('store.get', async () => {
+    if (++reads === 1) {
+      firstRead.mark()
+      await firstRead.wait
+      return { deny: 'transient read failure' }
+    }
+    return { value: answered }
+  })
+  on('store.set', (_, e) => {
+    answered = Number(e.value)
+    wrote.mark()
+    return { value: undefined }
+  })
+
+  await ydaa($, 'on')
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+  await firstRead.entered
+  // Batch 2 arrives while batch 1 is still blocked on store.get.
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+  firstRead.release()
+  await wrote.entered
+  expect(answered).toBe(1)
+  expect(await ydaa($, 'stats')).toContain('ydaa has answered 1 permission prompt for you.')
+})
+
+test('denied ui.status does not disrupt /ydaa on, prompt answering, or session.start', async ($, on) => {
+  mock.store(on)
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.status', () => ({ deny: 'status unsupported' }))
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect(await ydaa($, 'on')).toContain('ydaa is on for this session')
+  expect((await $.classic.PermissionRequest(bash([RULE]))).decision).toEqual({
+    behavior: 'allow',
+    updatedPermissions: [RULE],
+  })
+})
+
+test('rejected session.end skips redundant write when an overlapping sync already wrote off', async ($, on) => {
+  const onWrite = gate()
+  const endWrite = gate()
+  const syncedOff = gate()
+  let hostValue: boolean | undefined
+  let onCalls = 0
+  let offCalls = 0
+  mock.store(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('classic.UserPromptSubmit', () => ({}))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (e.value === true && ++onCalls === 1) {
+      onWrite.mark()
+      await onWrite.wait
+      hostValue = true
+      return next(e)
+    }
+    const n = ++offCalls
+    if (n === 1) {
+      endWrite.mark()
+      await endWrite.wait
+      return { deny: 'session.end write timed out' }
+    }
+    const res = await next(e)
+    hostValue = false
+    if (n === 2) syncedOff.mark()
+    return res
+  })
+
+  const turningOn = ydaa($, 'on')
+  await onWrite.entered
+  const ending = $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  await endWrite.entered
+
+  // Older /ydaa on finishes and its syncHost loop writes false cleanly before session.end rejects.
+  onWrite.release()
+  await turningOn
+  await syncedOff.entered
+  expect(hostValue).toBe(false)
+
+  endWrite.release()
+  await ending
+  await flush()
+  await $.classic.UserPromptSubmit({ prompt: 'next turn', permission_mode: 'default' })
+  await flush()
+  expect(hostValue).toBe(false)
+  expect(offCalls).toBe(2)
+})
+
+test('rejected session.end does not dirty state after a concurrent prompt already synced off', async ($, on) => {
+  const endWrite = gate()
+  const syncedOff = gate()
+  let hostValue: boolean | undefined
+  let offCalls = 0
+  mock.store(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('classic.UserPromptSubmit', () => ({}))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (e.value === false) {
+      const n = ++offCalls
+      if (n === 1) {
+        endWrite.mark()
+        await endWrite.wait
+        return { deny: 'session.end write timed out' }
+      }
+      const res = await next(e)
+      hostValue = false
+      if (n === 2) syncedOff.mark()
+      return res
+    }
+    const res = await next(e)
+    hostValue = true
+    return res
+  })
+
+  await ydaa($, 'on')
+  expect(hostValue).toBe(true)
+  const ending = $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  await endWrite.entered
+
+  await $.classic.UserPromptSubmit({ prompt: 'concurrent sync', permission_mode: 'default' })
+  await syncedOff.entered
+  await flush()
+  expect(hostValue).toBe(false)
+
+  endWrite.release()
+  await ending
+  await flush()
+  await $.classic.UserPromptSubmit({ prompt: 'later prompt', permission_mode: 'default' })
+  await flush()
+  expect(hostValue).toBe(false)
+  expect(offCalls).toBe(2)
+})
+
+test('later prompt heals host if session.end background sync also fails after hadSync clobber', async ($, on) => {
+  const onWrite = gate()
+  const endWrite = gate()
+  const repaired = gate()
+  let hostValue: boolean | undefined
+  let onCalls = 0
+  let offCalls = 0
+  mock.store(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('classic.UserPromptSubmit', () => ({}))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (e.value === true && ++onCalls === 1) {
+      onWrite.mark()
+      await onWrite.wait
+      hostValue = true
+      return next(e)
+    }
+    const n = ++offCalls
+    if (n === 1) {
+      hostValue = false
+      endWrite.mark()
+      await endWrite.wait
+      return next(e)
+    }
+    if (n === 2 || n === 3) return { deny: 'retry failed' }
+    const res = await next(e)
+    hostValue = false
+    if (n === 4) repaired.mark()
+    return res
+  })
+
+  const turningOn = ydaa($, 'on')
+  await onWrite.entered
+  const ending = $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
+  await endWrite.entered
+
+  onWrite.release()
+  await turningOn
+  expect(hostValue).toBe(true)
+
+  // Both /ydaa on's retry (2) and session.end's background syncHost (3) fail; host stays true until next prompt.
+  endWrite.release()
+  await ending
+  await flush()
+  expect(offCalls).toBe(3)
+  expect(hostValue).toBe(true)
+
+  await $.classic.UserPromptSubmit({ prompt: 'recover', permission_mode: 'default' })
+  await repaired.entered
+  await flush()
+  expect(hostValue).toBe(false)
+})
+
+test('session.start failing command.register and state.set on reload still reconciles off later', async ($, on) => {
+  let hostValue: boolean | undefined = true
+  let failRegister = true
+  let failWrites = true
+  const synced = gate()
+  mock.store(on)
+  on('state.get', { plugin: 'ydaa', key: 'on' }, () => ({ value: { value: hostValue === true, version: 1 } }))
+  on('state.set', { plugin: 'ydaa', key: 'on' }, async (_, e, next) => {
+    if (failWrites) return { deny: 'state write denied' }
+    const res = await next(e)
+    hostValue = e.value
+    synced.mark()
+    return res
+  })
+  on('command.register', (_, e) => {
+    if (failRegister) return { deny: 'register denied' }
+    return { value: { command: e.name } }
+  })
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('classic.UserPromptSubmit', () => ({}))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect(hostValue).toBe(true)
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+
+  failWrites = false
+  await $.classic.UserPromptSubmit({ prompt: 'recover', permission_mode: 'default' })
+  await synced.entered
+  expect(hostValue).toBe(false)
+
+  failRegister = false
+  await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+  expect(hostValue).toBe(false)
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+})

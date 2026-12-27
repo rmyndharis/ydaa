@@ -10,9 +10,9 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 
 ### Fixed
 
-- Startup stays off and clears any stale status line if `/ydaa` cannot register or session state fails to load.
+- Startup stays off and clears any stale status line or saved switch if `/ydaa` cannot register or session state fails to load.
 - A repeated `session.start` or a session ending during startup no longer overwrites the current switch state.
-- `/ydaa on` and `/ydaa off` keep working when state saves fail or overlap, retrying on the next prompt or status check.
+- `/ydaa on` and `/ydaa off` keep working when state saves fail or overlap, retrying on the next session start, prompt or status check.
 - Ending a session turns ydaa off immediately without waiting on an earlier save and keeps session state off.
 - Permission prompts that omit a mode now pause on the main thread instead of reusing the last reported mode, leaving the status line unchanged.
 
