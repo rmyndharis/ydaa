@@ -468,120 +468,235 @@ test('/ydaa stats does not lose counts when parallel calls prompt at once', asyn
   expect(await ydaa($, 'stats')).toContain('ydaa has answered 4 permission prompts for you.')
 })
 
-function gateFirstRead(on: Parameters<typeof mock.store>[0]) {
-  let mark!: () => void
-  let release!: () => void
-  const entered = new Promise<void>(r => (mark = r))
-  const gate = new Promise<void>(r => (release = r))
-  const state = { answered: 0, reads: 0, entered, release }
+test('slow or gated store.get and store.set do not delay PermissionRequest answers', async ($, on) => {
+  const getGate = gate()
+  const setGate = gate()
+  let answered = 0
+  let getCalls = 0
+  let setCalls = 0
   on('ui.status', () => ({ value: undefined }))
   on('store.get', async () => {
-    if (++state.reads === 1) {
-      mark()
-      await gate
+    if (++getCalls === 1) {
+      getGate.mark()
+      await getGate.wait
     }
-    return { value: state.answered }
+    return { value: answered }
   })
-  on('store.set', (_, e) => {
-    state.answered = Number(e.value)
+  on('store.set', async (_, e) => {
+    if (++setCalls === 1) {
+      setGate.mark()
+      await setGate.wait
+    }
+    answered = Number(e.value)
     return { value: undefined }
   })
-  return state
-}
-
-test('/ydaa off stops in-flight and queued prompts before they answer', async ($, on) => {
-  const store = gateFirstRead(on)
-  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
   await ydaa($, 'on')
-  const first = $.classic.PermissionRequest(bash([]))
-  const second = $.classic.PermissionRequest(bash([]))
-  await store.entered
+  const first = await $.classic.PermissionRequest(bash([]))
+  expect(first.decision).toEqual({ behavior: 'allow' })
+  await getGate.entered
+  getGate.release()
+  await setGate.entered
+  const second = await $.classic.PermissionRequest(bash([]))
+  expect(second.decision).toEqual({ behavior: 'allow' })
+  setGate.release()
+  expect(await ydaa($, 'stats')).toContain('ydaa has answered 2 permission prompts for you.')
+})
+
+test('parallel PermissionRequest burst batches into one store.get and one store.set', async ($, on) => {
+  const wrote = gate()
+  let answered = 0
+  let reads = 0
+  let writes = 0
+  on('ui.status', () => ({ value: undefined }))
+  on('store.get', () => {
+    reads++
+    return { value: answered }
+  })
+  on('store.set', (_, e) => {
+    writes++
+    answered = Number(e.value)
+    wrote.mark()
+    return { value: undefined }
+  })
+  await ydaa($, 'on')
+  await Promise.all([
+    $.classic.PermissionRequest(bash([])),
+    $.classic.PermissionRequest(bash([])),
+    $.classic.PermissionRequest(bash([])),
+    $.classic.PermissionRequest(bash([])),
+  ])
+  await wrote.entered
+  await flush()
+  expect(reads).toBe(1)
+  expect(writes).toBe(1)
+  expect(answered).toBe(4)
+  expect(await ydaa($, 'stats')).toContain('ydaa has answered 4 permission prompts for you.')
+})
+
+test('follow-up prompts arriving during a batch write are drained in a second batch', async ($, on) => {
+  const firstWrite = gate()
+  let answered = 0
+  let reads = 0
+  let writes = 0
+  on('ui.status', () => ({ value: undefined }))
+  on('store.get', () => {
+    reads++
+    return { value: answered }
+  })
+  on('store.set', async (_, e) => {
+    if (++writes === 1) {
+      firstWrite.mark()
+      await firstWrite.wait
+    }
+    answered = Number(e.value)
+    return { value: undefined }
+  })
+  await ydaa($, 'on')
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+  await firstWrite.entered
+  const followUps = await Promise.all([$.classic.PermissionRequest(bash([])), $.classic.PermissionRequest(bash([]))])
+  expect(followUps.map(r => r.decision)).toEqual([{ behavior: 'allow' }, { behavior: 'allow' }])
+  firstWrite.release()
+  expect(await ydaa($, 'stats')).toContain('ydaa has answered 3 permission prompts for you.')
+  expect(answered).toBe(3)
+  expect(writes).toBe(2)
+  // Two batch reads plus the /ydaa stats read.
+  expect(reads).toBe(3)
+})
+
+test('/ydaa off keeps already-answered count intact and leaves later prompts uncounted', async ($, on) => {
+  const firstRead = gate()
+  let answered = 0
+  let reads = 0
+  on('ui.status', () => ({ value: undefined }))
+  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+  on('store.get', async () => {
+    if (++reads === 1) {
+      firstRead.mark()
+      await firstRead.wait
+    }
+    return { value: answered }
+  })
+  on('store.set', (_, e) => {
+    answered = Number(e.value)
+    return { value: undefined }
+  })
+  await ydaa($, 'on')
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+  await firstRead.entered
   await ydaa($, 'off')
-  store.release()
-  expect((await first).decision).toEqual(BENEATH)
-  expect((await second).decision).toEqual(BENEATH)
-  expect(store.answered).toBe(0)
-  expect(store.reads).toBe(1)
+  expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+  firstRead.release()
+  expect(await ydaa($, 'stats')).toContain('ydaa has answered 1 permission prompt for you.')
+  expect(answered).toBe(1)
 })
 
-test('/ydaa off then /ydaa on still hands back prompts that were already waiting', async ($, on) => {
-  const store = gateFirstRead(on)
-  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+test('/ydaa stats waits for an in-flight flush and reports the updated count', async ($, on) => {
+  const firstWrite = gate()
+  let answered = 0
+  let writes = 0
+  on('ui.status', () => ({ value: undefined }))
+  on('store.get', () => ({ value: answered }))
+  on('store.set', async (_, e) => {
+    if (++writes === 1) {
+      firstWrite.mark()
+      await firstWrite.wait
+    }
+    answered = Number(e.value)
+    return { value: undefined }
+  })
   await ydaa($, 'on')
-  const first = $.classic.PermissionRequest(bash([]))
-  const second = $.classic.PermissionRequest(bash([]))
-  await store.entered
-  await ydaa($, 'off')
-  await ydaa($, 'on')
-  const third = $.classic.PermissionRequest(bash([]))
-  store.release()
-  expect((await first).decision).toEqual(BENEATH)
-  expect((await second).decision).toEqual(BENEATH)
-  expect((await third).decision).toEqual({ behavior: 'allow' })
-  expect(store.answered).toBe(1)
-  expect(store.reads).toBe(2)
+  await Promise.all([$.classic.PermissionRequest(bash([])), $.classic.PermissionRequest(bash([]))])
+  await firstWrite.entered
+  let statsSettled = false
+  const statsReply = ydaa($, 'stats').then(text => {
+    statsSettled = true
+    return text
+  })
+  await flush()
+  expect(statsSettled).toBe(false)
+  firstWrite.release()
+  expect(await statsReply).toContain('ydaa has answered 2 permission prompts for you.')
 })
 
-test('session.end then /ydaa on still hands back prompts from the ended session', async ($, on) => {
-  const store = gateFirstRead(on)
-  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
-  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
-  await ydaa($, 'on')
-  const beforeEnd = $.classic.PermissionRequest(bash([]))
-  await store.entered
-  await $.session.end({ reason: 'clear', sessionId: 'a', resume: { id: 'a' } })
-  await ydaa($, 'on')
-  const afterRestart = $.classic.PermissionRequest(bash([]))
-  store.release()
-  expect((await beforeEnd).decision).toEqual(BENEATH)
-  expect((await afterRestart).decision).toEqual({ behavior: 'allow' })
-  expect(store.answered).toBe(1)
-})
-
-test('redundant /ydaa on while already on does not cancel an in-flight prompt', async ($, on) => {
-  const store = gateFirstRead(on)
-  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
-  await ydaa($, 'on')
-  const inFlight = $.classic.PermissionRequest(bash([]))
-  await store.entered
-  await ydaa($, 'on')
-  store.release()
-  expect((await inFlight).decision).toEqual({ behavior: 'allow' })
-  expect(store.answered).toBe(1)
-})
-
-for (const [label, permission_mode] of [
-  ['with default permission_mode', 'default'],
-  ['without permission_mode', undefined],
-] as const) {
-  test(`a waiting prompt ${label} hands back if the session reports a paused mode while waiting`, async ($, on) => {
-    const store = gateFirstRead(on)
-    on('classic.UserPromptSubmit', () => ({}))
+for (const reason of ['clear', 'resume', 'unload'] as const) {
+  test(`session.end (${reason}) persists ON = false while store.set is gated, then flushes counts`, async ($, on) => {
+    const writeGate = gate()
+    const hostOff = gate()
+    let hostValue: boolean | undefined
+    let answered = 0
+    let writes = 0
+    on('ui.status', () => ({ value: undefined }))
     on('classic.PermissionRequest', () => ({ decision: BENEATH }))
+    on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+    on('state.set', { plugin: 'ydaa', key: 'on' }, (_, e) => {
+      hostValue = e.value
+      if (e.value === false) hostOff.mark()
+      return { value: { isSet: true, version: 1 } }
+    })
+    on('store.get', () => ({ value: answered }))
+    on('store.set', async (_, e) => {
+      if (++writes === 1) {
+        writeGate.mark()
+        await writeGate.wait
+      }
+      answered = Number(e.value)
+      return { value: undefined }
+    })
     await ydaa($, 'on')
-    await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'default' })
-    const waiting = $.classic.PermissionRequest({ ...bash([]), permission_mode })
-    await store.entered
-    await $.classic.UserPromptSubmit({ prompt: 'plan now', permission_mode: 'plan' })
-    store.release()
-    expect((await waiting).decision).toEqual(BENEATH)
-    expect(store.answered).toBe(0)
+    expect(hostValue).toBe(true)
+    expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+    await writeGate.entered
+    let ended = false
+    const ending = $.session.end({ reason, sessionId: 'a', resume: { id: 'a' } }).then(() => {
+      ended = true
+    })
+    await hostOff.entered
+    await flush()
+    expect(hostValue).toBe(false)
+    expect(ended).toBe(false)
+    expect(answered).toBe(0)
+    writeGate.release()
+    await ending
+    expect(ended).toBe(true)
+    expect(answered).toBe(1)
+    expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
+    expect(await ydaa($, 'stats')).toContain('ydaa has answered 1 permission prompt for you.')
   })
 }
 
-test('a subagent reporting a paused mode does not cancel a waiting main-thread prompt', async ($, on) => {
-  const store = gateFirstRead(on)
-  on('classic.UserPromptSubmit', () => ({}))
-  on('classic.PermissionRequest', () => ({ decision: BENEATH }))
-  await ydaa($, 'on')
-  const waiting = $.classic.PermissionRequest(bash([]))
-  await store.entered
-  const sub = await $.classic.PermissionRequest({ ...bash([RULE]), agent_id: 'sub-1', permission_mode: 'auto' })
-  expect(sub.decision).toEqual(BENEATH)
-  store.release()
-  expect((await waiting).decision).toEqual({ behavior: 'allow' })
-  expect(store.answered).toBe(1)
-})
+for (const failOn of ['get', 'set'] as const) {
+  test(`store.${failOn} failure on batch 1 drops it without breaking or double-counting batch 2`, async ($, on) => {
+    const failed = gate()
+    let fail = true
+    let answered = 0
+    on('ui.status', () => ({ value: undefined }))
+    on('store.get', () => {
+      if (fail && failOn === 'get') {
+        failed.mark()
+        return { deny: 'read failed' }
+      }
+      return { value: answered }
+    })
+    on('store.set', (_, e) => {
+      if (fail && failOn === 'set') {
+        failed.mark()
+        return { deny: 'write failed' }
+      }
+      answered = Number(e.value)
+      return { value: undefined }
+    })
+    await ydaa($, 'on')
+    await Promise.all([$.classic.PermissionRequest(bash([])), $.classic.PermissionRequest(bash([]))])
+    await failed.entered
+    await flush()
+    expect(answered).toBe(0)
+    fail = false
+    expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual({ behavior: 'allow' })
+    expect(await ydaa($, 'stats')).toContain('ydaa has answered 1 permission prompt for you.')
+    expect(answered).toBe(1)
+  })
+}
 
 test('/ydaa stats, word for word as the README shows it', async ($, on) => {
   mock.store(on, { answered: 1284 })
