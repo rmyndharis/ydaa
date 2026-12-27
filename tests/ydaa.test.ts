@@ -921,9 +921,11 @@ test('session.end unload clears status, stops answering, and reconciles a failed
     synced.mark()
     return res
   })
+  // 'unload' was added to session.end reasons after 2.1.323.
+  const unload = 'unload' as Parameters<Engine['session']['end']>[0]['reason']
   await ydaa($, 'on')
   expect(hostValue).toBe(true)
-  await $.session.end({ reason: 'unload', sessionId: 'a', resume: { id: 'a' } })
+  await $.session.end({ reason: unload, sessionId: 'a', resume: { id: 'a' } })
   expect(statuses.at(-1)).toBeUndefined()
   expect(hostValue).toBe(false)
   expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
@@ -931,7 +933,7 @@ test('session.end unload clears status, stops answering, and reconciles a failed
   await ydaa($, 'on')
   expect(hostValue).toBe(true)
   failWrites = true
-  await $.session.end({ reason: 'unload', sessionId: 'b', resume: { id: 'b' } })
+  await $.session.end({ reason: unload, sessionId: 'b', resume: { id: 'b' } })
   expect(statuses.at(-1)).toBeUndefined()
   expect(hostValue).toBe(true)
   expect((await $.classic.PermissionRequest(bash([]))).decision).toEqual(BENEATH)
