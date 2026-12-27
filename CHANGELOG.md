@@ -15,6 +15,7 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 - `/ydaa on` and `/ydaa off` keep working when state saves fail or overlap, retrying on the next session start, prompt or status check.
 - Ending a session turns ydaa off immediately without waiting on an earlier save and keeps session state off.
 - Permission prompts that omit a mode now pause on the main thread instead of reusing the last reported mode, leaving the status line unchanged.
+- Permission prompts with a missing or empty tool name, or a person-only MCP tool with an empty server segment, now pause instead of being answered.
 
 ## [0.7.0] - 2026-12-24
 
