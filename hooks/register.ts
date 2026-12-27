@@ -79,28 +79,23 @@ interface SwitchState {
   isOn: boolean
   gen: number
   syncedGen: number
-  hostDirty: boolean
   syncTask: Promise<void> | undefined
 }
 
 async function syncHost($: EngineInterface, state: SwitchState): Promise<void> {
   // Serialize overlapping writes so each caller uses its own $ if an earlier dispatch fails or falls behind.
   while (state.syncTask) await state.syncTask
-  if (state.syncedGen === state.gen && !state.hostDirty) return
+  if (state.syncedGen === state.gen) return
   const run = (async () => {
-    while (state.syncedGen !== state.gen || state.hostDirty) {
+    while (state.syncedGen !== state.gen) {
       const gen = state.gen
       const value = state.isOn
       try {
         await $.state.set(ON, value)
       } catch {
-        state.hostDirty = true
         return
       }
-      if (gen === state.gen) {
-        state.syncedGen = gen
-        state.hostDirty = false
-      }
+      if (gen === state.gen) state.syncedGen = gen
     }
   })()
   state.syncTask = run
@@ -142,7 +137,7 @@ async function flushCounts($: EngineInterface, counter: CounterState): Promise<v
 export const register: Register = on => {
   // Per session: a new session or another terminal keeps asking until /ydaa on
   // is typed there.
-  const state: SwitchState = { isOn: false, gen: 0, syncedGen: 0, hostDirty: false, syncTask: undefined }
+  const state: SwitchState = { isOn: false, gen: 0, syncedGen: 0, syncTask: undefined }
   // As the last prompt or permission request reported it. A plugin is not
   // told the mode a session starts in, so it is unknown until then.
   let mode: string | undefined
@@ -152,10 +147,13 @@ export const register: Register = on => {
     // A reload runs a new copy of this code in the same session. Read the saved switch only on a fresh copy,
     // and apply it only after /ydaa registers and only if nothing changed the switch meanwhile.
     let saved = false
+    let readFailed = false
     if (state.gen === 0) {
       try {
         saved = (await $.state.get(ON))?.value === true
-      } catch {}
+      } catch {
+        readFailed = true
+      }
     }
     try {
       await $.command.register({
@@ -165,12 +163,23 @@ export const register: Register = on => {
         immediate: true,
       })
     } catch (err) {
-      if (state.gen === 0) $.ui.status(undefined)
+      if (state.gen === 0) {
+        $.ui.status(undefined)
+        if (saved || readFailed) {
+          state.gen = 1
+          await syncHost($, state)
+        }
+      }
       throw err
     }
-    if (state.gen === 0) state.isOn = saved
+    if (state.gen === 0) {
+      state.isOn = saved
+      state.gen = 1
+      if (!readFailed) state.syncedGen = 1
+    }
     // The host may still show the line the old copy pinned.
     showStatus($, state.isOn, mode)
+    if (state.syncedGen !== state.gen) await syncHost($, state)
     return next(e)
   })
 
@@ -180,34 +189,35 @@ export const register: Register = on => {
     state.isOn = false
     state.gen++
     const endGen = state.gen
+    const hadSync = state.syncTask !== undefined
     mode = undefined
     $.ui.status(undefined)
-    // Do not wait behind an in-flight command write; session.end has a short budget. If one is running, leave
-    // syncedGen behind so that loop writes false again after its older write settles.
+    // Do not wait behind an in-flight command write; session.end has a short budget. If one overlapped or a
+    // newer command arrived, leave syncedGen behind and queue a background syncHost in case that write fails.
+    let failed = false
     try {
       await $.state.set(ON, false)
-      if (endGen !== state.gen) state.hostDirty = true
-      else if (!state.syncTask) {
-        state.syncedGen = endGen
-        state.hostDirty = false
-      }
     } catch {
-      state.hostDirty = true
+      failed = true
     }
+    if (hadSync || endGen !== state.gen || state.syncTask) {
+      if (endGen !== state.gen) state.gen++
+      void syncHost($, state)
+    } else if (!failed) state.syncedGen = endGen
     await flushCounts($, counter)
     return next(e)
   })
 
   on('classic.UserPromptSubmit', ($, e, next) => {
     if (!e.agent_id) mode = follow($, state.isOn, mode, e.permission_mode)
-    if (state.hostDirty && !state.syncTask) void syncHost($, state)
+    if (state.syncedGen !== state.gen) void syncHost($, state)
     return next(e)
   })
 
   on('command.run', { command: 'ydaa' }, async ($, e) => {
     const arg = (e.args ?? '').trim().toLowerCase()
     if (arg === 'stats') {
-      if (state.hostDirty && !state.syncTask) void syncHost($, state)
+      if (state.syncedGen !== state.gen) void syncHost($, state)
       await flushCounts($, counter)
       return { text: await stats($) }
     }
@@ -221,7 +231,7 @@ export const register: Register = on => {
       showStatus($, state.isOn, mode)
       await syncHost($, state)
     } else if (arg !== '') return { text: 'Usage: /ydaa on|off|stats' }
-    else if (state.hostDirty && !state.syncTask) void syncHost($, state)
+    else if (state.syncedGen !== state.gen) void syncHost($, state)
     return {
       text: target
         ? `ydaa is on for this session: permission prompts get "Yes, and don't ask again" when offered, otherwise "Yes", except in auto or plan mode (Shift+Tab switches modes). /ydaa off hands them back.`
