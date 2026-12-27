@@ -14,6 +14,7 @@ All notable changes to ydaa are recorded here. The format follows [Keep a Change
 - A repeated `session.start` or a session ending during startup no longer overwrites the current switch state.
 - `/ydaa on` and `/ydaa off` keep working when state saves fail or overlap, retrying on the next prompt or status check.
 - Ending a session turns ydaa off immediately without waiting on an earlier save and keeps session state off.
+- Permission prompts that omit a mode now pause on the main thread instead of reusing the last reported mode, leaving the status line unchanged.
 
 ## [0.7.0] - 2026-12-24
 

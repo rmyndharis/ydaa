@@ -233,7 +233,7 @@ export const register: Register = on => {
   // pending prompt are not run for it. Managed hooks still run above this one.
   on('classic.PermissionRequest', ($, e, next) => {
     if (!e.agent_id) mode = follow($, state.isOn, mode, e.permission_mode)
-    if (!state.isOn || isPaused(e.agent_id ? e.permission_mode : mode) || isPersonOnly(e.tool_name)) return next(e)
+    if (!state.isOn || isPaused(e.permission_mode) || isPersonOnly(e.tool_name)) return next(e)
     // "Yes, and don't ask again for ..." is the prompt's own rule and folder
     // grants; a mode switch ("switch to auto mode", "allow all edits") is not.
     const grants = (e.permission_suggestions ?? []).filter(

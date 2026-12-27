@@ -136,24 +136,38 @@ test('on: pauses in any unrecognized permission mode, on main thread and subagen
   await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'strict' })
   expect(status).toBe('paused in strict mode')
   expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode: 'strict' })).decision).toEqual(BENEATH)
-  // An empty permission_mode falls back to the last reported session mode rather than replacing it.
+  // An empty permission_mode pauses without altering the status line.
   expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode: '' })).decision).toEqual(BENEATH)
   expect(status).toBe('paused in strict mode')
 })
 
-test('on: pauses when permission_mode is missing and unknown on main thread or subagent', async ($, on) => {
+test('on: pauses when permission_mode is missing or empty on main thread or subagent', async ($, on) => {
+  let status: string | undefined
   mock.store(on)
+  on('ui.status', (_, e) => {
+    status = e.text
+    return { value: undefined }
+  })
   on('classic.UserPromptSubmit', () => ({}))
   on('classic.PermissionRequest', () => ({ decision: BENEATH }))
   await ydaa($, 'on')
+  expect(status).toBe('on, except in auto or plan mode')
   for (const permission_mode of [undefined, '']) {
     expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode })).decision).toEqual(BENEATH)
+    expect(status).toBe('on, except in auto or plan mode')
   }
-  // Once main thread reports Manual mode, a subagent omitting permission_mode still pauses.
-  await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'default' })
-  for (const permission_mode of [undefined, '']) {
-    const res = await $.classic.PermissionRequest({ ...bash([RULE]), agent_id: 'sub-1', permission_mode })
-    expect(res.decision).toEqual(BENEATH)
+  // Once main thread reports Manual or acceptEdits mode, prompts omitting permission_mode still pause
+  // without changing the status line or being counted.
+  for (const sessionMode of ['default', 'acceptEdits'] as const) {
+    await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: sessionMode })
+    expect(status).toBe('auto-answering permission prompts')
+    for (const permission_mode of [undefined, '']) {
+      expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode })).decision).toEqual(BENEATH)
+      expect(status).toBe('auto-answering permission prompts')
+      const sub = await $.classic.PermissionRequest({ ...bash([RULE]), agent_id: 'sub-1', permission_mode })
+      expect(sub.decision).toEqual(BENEATH)
+      expect(status).toBe('auto-answering permission prompts')
+    }
   }
   expect(await ydaa($, 'stats')).toContain("ydaa hasn't answered a permission prompt yet.")
 })
@@ -198,6 +212,19 @@ test('subagent prompts keep the parent status line and follow live permission_mo
   // while the mode the session last reported is still plan.
   const postExitSub = await $.classic.PermissionRequest({ ...bash([RULE]), agent_id: 'sub-3', permission_mode: 'bubble' })
   expect(postExitSub.decision).toEqual({ behavior: 'allow', updatedPermissions: [RULE] })
+  expect(status).toBe('paused in plan mode')
+  for (const permission_mode of ['default', 'acceptEdits'] as const) {
+    const res = await $.classic.PermissionRequest({ ...bash([RULE]), agent_id: 'sub-4', permission_mode })
+    expect(res.decision).toEqual({ behavior: 'allow', updatedPermissions: [RULE] })
+    expect(status).toBe('paused in plan mode')
+  }
+  await $.classic.UserPromptSubmit({ prompt: 'auto mode', permission_mode: 'auto' })
+  expect(status).toBe('paused in auto mode (Shift+Tab for Manual)')
+  for (const permission_mode of ['default', 'acceptEdits'] as const) {
+    const res = await $.classic.PermissionRequest({ ...bash([RULE]), agent_id: 'sub-5', permission_mode })
+    expect(res.decision).toEqual({ behavior: 'allow', updatedPermissions: [RULE] })
+    expect(status).toBe('paused in auto mode (Shift+Tab for Manual)')
+  }
 })
 
 test('subagent UserPromptSubmit keeps the parent status line and session mode', async ($, on) => {
@@ -214,11 +241,16 @@ test('subagent UserPromptSubmit keeps the parent status line and session mode', 
   expect(status).toBe('auto-answering permission prompts')
   await $.classic.UserPromptSubmit({ prompt: 'subtask', agent_id: 'sub-1', permission_mode: 'auto' })
   expect(status).toBe('auto-answering permission prompts')
-  // Main session mode stayed default, so a prompt omitting permission_mode still answers.
-  expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode: undefined })).decision).toEqual({
+  // Cycling off and back on restores the cached main-thread mode rather than the subagent's auto mode.
+  await ydaa($, 'off')
+  expect(status).toBeUndefined()
+  await ydaa($, 'on')
+  expect(status).toBe('auto-answering permission prompts')
+  expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode: 'default' })).decision).toEqual({
     behavior: 'allow',
     updatedPermissions: [RULE],
   })
+  expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode: undefined })).decision).toEqual(BENEATH)
 })
 
 test('the status line follows the mode the session reports', async ($, on) => {
@@ -235,8 +267,9 @@ test('the status line follows the mode the session reports', async ($, on) => {
   expect(status).toBe('on, except in auto or plan mode')
   await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'auto' })
   expect(status).toBe('paused in auto mode (Shift+Tab for Manual)')
-  // An event without permission_mode falls back to the last reported session mode.
+  // An event without permission_mode pauses without altering the status line.
   expect((await $.classic.PermissionRequest({ ...bash([RULE]), permission_mode: undefined })).decision).toEqual(BENEATH)
+  expect(status).toBe('paused in auto mode (Shift+Tab for Manual)')
   await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'plan' })
   expect(status).toBe('paused in plan mode')
   await $.classic.UserPromptSubmit({ prompt: 'go on', permission_mode: 'acceptEdits' })
